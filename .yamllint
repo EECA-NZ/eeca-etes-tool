@@ -1,0 +1,11 @@
+---
+extends: default
+
+ignore: |
+  .venv/
+  build/
+  resources/
+  src/*.egg-info/
+
+rules:
+  truthy: disable  # mistake Github Action 'on' as truthy statement
