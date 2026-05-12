@@ -33,8 +33,69 @@ The importable package is:
 import eeca_etes_calculator
 ```
 
-There is no modelling API yet. The current package only exposes the project
-version so the repository can be linted, tested, and committed as a clean stub.
+There is no modelling API yet. The current package exposes the project version
+and a clean input contract that the first demo calculation will build on.
+
+## Clean CSV Input Contract
+
+The first deterministic workflow expects a canonical CSV file with one row per
+timestep. This is intentionally a clean contract, not a messy input-ingestion
+interface.
+
+Required columns:
+
+| Column | Description |
+| --- | --- |
+| `timestamp` | ISO 8601 timestamp with UTC offset, for example `2026-01-01T00:00:00+13:00`. |
+| `heat_kw:<stream_id>:medium=<medium>:temp_c=<temperature>[:pressure_bar_g=<pressure>]` | Heat demand for one process heat stream, in kW. At least one heat stream column is required. |
+
+Optional columns:
+
+| Column | Description |
+| --- | --- |
+| `heat_kw_total` | Total process heat demand for the timestep, in kW. If supplied, it must equal the sum of heat stream columns. |
+| `site_electricity_kw` | Non-ETES site electricity demand for the timestep, in kW. |
+
+Example headers for the current generic dairy workbook:
+
+```text
+timestamp
+heat_kw_total
+heat_kw:steam:medium=steam:temp_c=220
+heat_kw:hot_water:medium=hot_water:temp_c=80
+site_electricity_kw
+```
+
+If pressure is known, include it in the stream column:
+
+```text
+heat_kw:steam:medium=steam:temp_c=220:pressure_bar_g=10
+```
+
+Validation is strict:
+
+- column names must match the contract;
+- timestamps must include a UTC offset so daylight-saving handling is explicit;
+- numeric demand values must be finite and non-negative;
+- heat stream IDs and `medium` values must use lowercase letters, numbers,
+  underscores, or hyphens;
+- heat stream metadata must include `medium` and `temp_c`;
+- optional `pressure_bar_g` must be finite and non-negative;
+- `heat_kw_total`, when supplied, must equal the sum of heat stream columns.
+
+The parser is available as:
+
+```python
+from eeca_etes_calculator.input_contract import read_demand_profile_csv
+```
+
+A curated sample converted from the generic dairy workbook is available at
+`sample_data/generic_dairy_heat_demand_profile.csv`. The workbook source row for
+midnight appeared after 31 December 23:00, so the committed CSV has been sorted
+chronologically. The source workbook also had two dash rows on 4 July 2026;
+these stream values have been linearly interpolated. `heat_kw_total` is computed
+from the stream columns because the workbook's total column has small rounding
+differences from the stream sum.
 
 ## Development Setup
 
