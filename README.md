@@ -141,6 +141,43 @@ This is a baseline engineering calculation, not yet an optimisation. The next
 layer should add tariff-aware dispatch and economic metrics using these
 deterministic energy outputs.
 
+## Annual Economics
+
+The first economics API applies simple annual cost assumptions to deterministic
+simulation outputs:
+
+- annualised capex using a capital recovery factor;
+- electricity energy cost from `electricity_input_kwh`;
+- fixed annual O&M;
+- variable O&M per supplied thermal kWh;
+- levelised cost per supplied thermal kWh or MWh.
+
+```python
+from eeca_etes_calculator.economics import (
+    AnnualCostAssumptions,
+    calculate_annual_economics,
+)
+
+economics = calculate_annual_economics(
+    result,
+    AnnualCostAssumptions(
+        capex_nzd=20_000_000,
+        project_life_years=20,
+        discount_rate=0.07,
+        electricity_price_nzd_per_kwh=0.12,
+        fixed_om_nzd_per_year=250_000,
+        variable_om_nzd_per_kwh_th=0.002,
+    ),
+)
+
+print(economics.costs.total_nzd)
+print(economics.levelised_cost_nzd_per_mwh_th)
+```
+
+This is not yet a tariff model. Time-of-use prices, demand charges, network
+upgrade costs, and dispatch optimisation should be added after this flat annual
+cost baseline.
+
 ## Development Setup
 
 This project targets Python 3.12.
