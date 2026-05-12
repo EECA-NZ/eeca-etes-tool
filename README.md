@@ -97,6 +97,50 @@ these stream values have been linearly interpolated. `heat_kw_total` is computed
 from the stream columns because the workbook's total column has small rounding
 differences from the stream sum.
 
+## Deterministic Demo Calculation
+
+The first simulation API is a deliberately simple ETES storage model. For each
+timestep it:
+
+1. applies standing losses to the current state of charge;
+2. charges the store up to charge power and remaining storage capacity;
+3. discharges to meet heat demand up to discharge power and available stored
+   heat.
+
+Timestep durations are inferred from local wall-clock timestamp intervals. This
+keeps hourly site profiles hourly across daylight-saving offset changes.
+
+```python
+from pathlib import Path
+
+from eeca_etes_calculator.input_contract import read_demand_profile_csv
+from eeca_etes_calculator.simulation import EtesStoreConfig, simulate_etes_store
+
+with Path("sample_data/generic_dairy_heat_demand_profile.csv").open(
+    encoding="utf-8"
+) as csv_file:
+    profile = read_demand_profile_csv(csv_file)
+
+result = simulate_etes_store(
+    profile,
+    EtesStoreConfig(
+        storage_capacity_kwh=250_000,
+        charge_power_kw_e=120_000,
+        discharge_power_kw_th=120_000,
+        round_trip_efficiency=0.85,
+        standing_loss_fraction_per_hour=0.0005,
+    ),
+)
+
+print(result.summary.energy.supplied_heat_kwh)
+print(result.summary.energy.unmet_heat_kwh)
+print(result.summary.final_soc_kwh)
+```
+
+This is a baseline engineering calculation, not yet an optimisation. The next
+layer should add tariff-aware dispatch and economic metrics using these
+deterministic energy outputs.
+
 ## Development Setup
 
 This project targets Python 3.12.
