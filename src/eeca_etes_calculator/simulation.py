@@ -99,8 +99,8 @@ def simulate_etes_store(
 ) -> SimulationResult:
     """Simulate a simple ETES store against a clean demand profile."""
     _validate_config(config)
-    requested_stream_ids = _resolve_heat_stream_ids(profile, heat_stream_ids)
-    durations = _infer_timestep_durations(profile.rows)
+    requested_stream_ids = resolve_heat_stream_ids(profile, heat_stream_ids)
+    durations = infer_timestep_durations(profile.rows)
 
     soc_kwh = config.initial_soc_kwh
     timesteps = []
@@ -224,9 +224,10 @@ def _summarise_timesteps(
     )
 
 
-def _resolve_heat_stream_ids(
+def resolve_heat_stream_ids(
     profile: DemandProfile, heat_stream_ids: Sequence[str] | None
 ) -> tuple[str, ...]:
+    """Resolve requested heat stream IDs against a demand profile."""
     profile_stream_ids = tuple(
         heat_stream.stream_id for heat_stream in profile.heat_streams
     )
@@ -241,7 +242,8 @@ def _resolve_heat_stream_ids(
     return tuple(heat_stream_ids)
 
 
-def _infer_timestep_durations(rows: Sequence[DemandProfileRow]) -> tuple[float, ...]:
+def infer_timestep_durations(rows: Sequence[DemandProfileRow]) -> tuple[float, ...]:
+    """Infer wall-clock timestep durations from demand profile rows."""
     if not rows:
         raise SimulationError("Demand profile must contain at least one row.")
     if len(rows) == 1:

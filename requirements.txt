@@ -1,1 +1,1 @@
-# Runtime dependencies for the project; currently none.
+PyYAML>=6.0,<7.0

@@ -14,11 +14,10 @@ class EconomicsError(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class AnnualCostAssumptions:
-    """Economic assumptions for annual ETES screening costs."""
+    """Case-specific economic assumptions for annual screening costs."""
 
     capex_nzd: float
-    project_life_years: int
-    discount_rate: float
+    asset_life_years: int
     electricity_price_nzd_per_kwh: float
     fixed_om_nzd_per_year: float = 0.0
     variable_om_nzd_per_kwh_th: float = 0.0
@@ -26,7 +25,7 @@ class AnnualCostAssumptions:
 
 @dataclass(frozen=True, slots=True)
 class AnnualCostBreakdown:
-    """Annualised ETES cost components."""
+    """Annualised cost components."""
 
     annualised_capex_nzd: float
     electricity_nzd: float
@@ -37,9 +36,10 @@ class AnnualCostBreakdown:
 
 @dataclass(frozen=True, slots=True)
 class AnnualEconomicsResult:
-    """Annual ETES economics calculated from deterministic simulation outputs."""
+    """Annual economics calculated from deterministic energy outputs."""
 
     assumptions: AnnualCostAssumptions
+    discount_rate: float
     costs: AnnualCostBreakdown
     heat_supplied_kwh: float
     electricity_input_kwh: float
@@ -63,16 +63,33 @@ class AnnualEconomicsResult:
 def calculate_annual_economics(
     simulation_result: SimulationResult,
     assumptions: AnnualCostAssumptions,
+    discount_rate: float,
 ) -> AnnualEconomicsResult:
     """Calculate simple annual economics from a deterministic simulation result."""
-    _validate_assumptions(assumptions)
+    return calculate_annual_costs(
+        heat_supplied_kwh=simulation_result.summary.energy.supplied_heat_kwh,
+        electricity_input_kwh=simulation_result.summary.energy.electricity_input_kwh,
+        assumptions=assumptions,
+        discount_rate=discount_rate,
+    )
 
-    heat_supplied_kwh = simulation_result.summary.energy.supplied_heat_kwh
-    electricity_input_kwh = simulation_result.summary.energy.electricity_input_kwh
+
+def calculate_annual_costs(
+    heat_supplied_kwh: float,
+    electricity_input_kwh: float,
+    assumptions: AnnualCostAssumptions,
+    discount_rate: float,
+) -> AnnualEconomicsResult:
+    """Calculate annual economics from supplied heat and electricity input."""
+    _validate_assumptions(assumptions)
+    _validate_non_negative(discount_rate, "discount_rate")
+    _validate_non_negative(heat_supplied_kwh, "heat_supplied_kwh")
+    _validate_non_negative(electricity_input_kwh, "electricity_input_kwh")
+
     annualised_capex_nzd = annualise_capex(
         assumptions.capex_nzd,
-        assumptions.project_life_years,
-        assumptions.discount_rate,
+        assumptions.asset_life_years,
+        discount_rate,
     )
     electricity_nzd = electricity_input_kwh * assumptions.electricity_price_nzd_per_kwh
     variable_om_nzd = heat_supplied_kwh * assumptions.variable_om_nzd_per_kwh_th
@@ -85,6 +102,7 @@ def calculate_annual_economics(
 
     return AnnualEconomicsResult(
         assumptions=assumptions,
+        discount_rate=discount_rate,
         costs=AnnualCostBreakdown(
             annualised_capex_nzd=annualised_capex_nzd,
             electricity_nzd=electricity_nzd,
@@ -98,25 +116,24 @@ def calculate_annual_economics(
 
 
 def annualise_capex(
-    capex_nzd: float, project_life_years: int, discount_rate: float
+    capex_nzd: float, asset_life_years: int, discount_rate: float
 ) -> float:
     """Annualise upfront capex using a capital recovery factor."""
     _validate_non_negative(capex_nzd, "capex_nzd")
-    _validate_project_life(project_life_years)
+    _validate_asset_life(asset_life_years)
     _validate_non_negative(discount_rate, "discount_rate")
 
     if discount_rate == 0:
-        return capex_nzd / project_life_years
+        return capex_nzd / asset_life_years
 
-    growth_factor = (1.0 + discount_rate) ** project_life_years
+    growth_factor = (1.0 + discount_rate) ** asset_life_years
     capital_recovery_factor = (discount_rate * growth_factor) / (growth_factor - 1.0)
     return capex_nzd * capital_recovery_factor
 
 
 def _validate_assumptions(assumptions: AnnualCostAssumptions) -> None:
     _validate_non_negative(assumptions.capex_nzd, "capex_nzd")
-    _validate_project_life(assumptions.project_life_years)
-    _validate_non_negative(assumptions.discount_rate, "discount_rate")
+    _validate_asset_life(assumptions.asset_life_years)
     _validate_non_negative(
         assumptions.electricity_price_nzd_per_kwh,
         "electricity_price_nzd_per_kwh",
@@ -128,9 +145,9 @@ def _validate_assumptions(assumptions: AnnualCostAssumptions) -> None:
     )
 
 
-def _validate_project_life(project_life_years: int) -> None:
-    if not isinstance(project_life_years, int) or project_life_years <= 0:
-        raise EconomicsError("project_life_years must be a positive integer.")
+def _validate_asset_life(asset_life_years: int) -> None:
+    if not isinstance(asset_life_years, int) or asset_life_years <= 0:
+        raise EconomicsError("asset_life_years must be a positive integer.")
 
 
 def _validate_non_negative(value: float, field_name: str) -> None:

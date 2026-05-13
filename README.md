@@ -162,12 +162,12 @@ economics = calculate_annual_economics(
     result,
     AnnualCostAssumptions(
         capex_nzd=20_000_000,
-        project_life_years=20,
-        discount_rate=0.07,
+        asset_life_years=20,
         electricity_price_nzd_per_kwh=0.12,
         fixed_om_nzd_per_year=250_000,
         variable_om_nzd_per_kwh_th=0.002,
     ),
+    discount_rate=0.07,
 )
 
 print(economics.costs.total_nzd)
@@ -177,6 +177,88 @@ print(economics.levelised_cost_nzd_per_mwh_th)
 This is not yet a tariff model. Time-of-use prices, demand charges, network
 upgrade costs, and dispatch optimisation should be added after this flat annual
 cost baseline.
+
+## Scenario Runner
+
+The scenario runner is the orchestration layer that a future CLI should call. It
+loads an explicit YAML scenario file, loads the referenced demand profile,
+evaluates an explicit base case, evaluates an explicit ETES project case, and
+returns incremental project-minus-base results.
+
+```python
+from eeca_etes_calculator.scenario import (
+    load_project_scenario_config,
+    run_project_scenario,
+)
+
+scenario = load_project_scenario_config("sample_data/generic_dairy_etes_scenario.yaml")
+result = run_project_scenario(scenario)
+print(result.incremental.costs.total_nzd)
+print(result.incremental.electricity_input_kwh)
+```
+
+The base case and project must target the same heat streams. Absolute base and
+project costs are returned for auditability, but decision metrics should use the
+incremental result.
+
+Demand profile paths in scenario YAML are resolved relative to the YAML file.
+The committed example is available at `sample_data/generic_dairy_etes_scenario.yaml`
+and is shaped like this:
+
+```yaml
+name: Generic dairy ETES screen
+demand_profile: generic_dairy_heat_demand_profile.csv
+
+analysis:
+  period_years: 20
+  discount_rate: 0.07
+  profile_basis: annual
+
+base_case:
+  name: Direct electric heat
+  technology: direct_electric_heat
+  heat_stream_ids:
+    - steam
+    - hot_water
+  thermal_efficiency: 1.0
+  economics:
+    capex_nzd: 0
+    asset_life_years: 20
+    electricity_price_nzd_per_kwh: 0.12
+    fixed_om_nzd_per_year: 0
+    variable_om_nzd_per_kwh_th: 0
+
+project:
+  name: ETES
+  technology: etes
+  heat_stream_ids:
+    - steam
+    - hot_water
+  dispatch_strategy:
+    name: greedy_charge_then_discharge
+  store:
+    storage_capacity_kwh: 250000
+    charge_power_kw_e: 120000
+    discharge_power_kw_th: 120000
+    round_trip_efficiency: 0.85
+    standing_loss_fraction_per_hour: 0.0005
+    initial_soc_kwh: 0
+  economics:
+    capex_nzd: 20000000
+    asset_life_years: 20
+    electricity_price_nzd_per_kwh: 0.12
+    fixed_om_nzd_per_year: 250000
+    variable_om_nzd_per_kwh_th: 0.002
+```
+
+The YAML contract is intentionally strict: unknown fields are rejected, and all
+current analysis, project, base-case, store, dispatch, and economic inputs must
+be named explicitly. The only dispatch strategy currently supported is
+`greedy_charge_then_discharge`: each timestep applies standing losses, charges
+the store as much as the charge power and remaining capacity allow, then
+discharges as much as needed and possible to meet the selected heat demand.
+Asset lives must currently be at least as long as `analysis.period_years`;
+shorter-lived assets will require explicit replacement modelling.
 
 ## Development Setup
 

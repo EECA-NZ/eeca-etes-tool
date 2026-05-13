@@ -1,0 +1,43 @@
+name: Generic dairy ETES screen
+demand_profile: generic_dairy_heat_demand_profile.csv
+
+analysis:
+  period_years: 20
+  discount_rate: 0.07
+  profile_basis: annual
+
+base_case:
+  name: Direct electric heat
+  technology: direct_electric_heat
+  heat_stream_ids:
+    - steam
+    - hot_water
+  thermal_efficiency: 1.0
+  economics:
+    capex_nzd: 0
+    asset_life_years: 20
+    electricity_price_nzd_per_kwh: 0.12
+    fixed_om_nzd_per_year: 0
+    variable_om_nzd_per_kwh_th: 0
+
+project:
+  name: ETES
+  technology: etes
+  heat_stream_ids:
+    - steam
+    - hot_water
+  dispatch_strategy:
+    name: greedy_charge_then_discharge
+  store:
+    storage_capacity_kwh: 250000
+    charge_power_kw_e: 120000
+    discharge_power_kw_th: 120000
+    round_trip_efficiency: 0.85
+    standing_loss_fraction_per_hour: 0.0005
+    initial_soc_kwh: 0
+  economics:
+    capex_nzd: 20000000
+    asset_life_years: 20
+    electricity_price_nzd_per_kwh: 0.12
+    fixed_om_nzd_per_year: 250000
+    variable_om_nzd_per_kwh_th: 0.002
