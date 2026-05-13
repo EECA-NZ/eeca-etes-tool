@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Sequence
 
+from eeca_etes_calculator.report import render_markdown_report
 from eeca_etes_calculator.scenario import (
     ProjectScenarioResult,
     ScenarioError,
@@ -22,6 +26,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "run":
         return _run_command(args.scenario)
+    if args.command == "report":
+        return _report_command(args.scenario, args.output)
 
     parser.error("No command supplied.")
     return 2
@@ -43,19 +49,109 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Path to the scenario YAML file.",
     )
+
+    report_parser = subparsers.add_parser(
+        "report",
+        help="Render a PDF report for a YAML project-vs-base scenario.",
+    )
+    report_parser.add_argument(
+        "scenario",
+        type=Path,
+        help="Path to the scenario YAML file.",
+    )
+    report_parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        required=True,
+        help="Path to write the PDF report. Must end with .pdf.",
+    )
     return parser
 
 
 def _run_command(scenario_path: Path) -> int:
     try:
-        config = load_project_scenario_config(scenario_path)
-        result = run_project_scenario(config)
+        result = _load_result(scenario_path)
     except (FileNotFoundError, OSError, ScenarioError) as exc:
         print(f"etes-calc: {exc}", file=sys.stderr)
         return 1
 
     print(_format_result(result))
     return 0
+
+
+def _report_command(scenario_path: Path, output_path: Path | None) -> int:
+    if output_path is None:
+        print("etes-calc: report output path is required.", file=sys.stderr)
+        return 1
+    if output_path.suffix.lower() != ".pdf":
+        print("etes-calc: report output path must end with .pdf.", file=sys.stderr)
+        return 1
+
+    try:
+        result = _load_result(scenario_path)
+    except (FileNotFoundError, OSError, ScenarioError) as exc:
+        print(f"etes-calc: {exc}", file=sys.stderr)
+        return 1
+
+    report = render_markdown_report(result)
+    markdown_path = output_path.with_suffix(".md")
+
+    try:
+        markdown_path.parent.mkdir(parents=True, exist_ok=True)
+        markdown_path.write_text(report + "\n", encoding="utf-8")
+        _render_pdf_report(markdown_path, output_path)
+    except subprocess.CalledProcessError as exc:
+        print(f"etes-calc: {_format_quarto_error(exc)}", file=sys.stderr)
+        return 1
+    except (FileNotFoundError, OSError) as exc:
+        print(f"etes-calc: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Markdown report written to {markdown_path}")
+    print(f"PDF report written to {output_path}")
+    return 0
+
+
+def _load_result(scenario_path: Path) -> ProjectScenarioResult:
+    config = load_project_scenario_config(scenario_path)
+    return run_project_scenario(config)
+
+
+def _render_pdf_report(markdown_path: Path, output_path: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="etes-calc-quarto-") as cache_dir_text:
+        cache_dir = Path(cache_dir_text)
+        env = os.environ.copy()
+        env.update(
+            {
+                "TEXMFCONFIG": str(cache_dir / "texmf-config"),
+                "TEXMFVAR": str(cache_dir / "texmf-var"),
+                "XDG_CACHE_HOME": str(cache_dir / "xdg-cache"),
+            }
+        )
+        subprocess.run(
+            [
+                "quarto",
+                "render",
+                markdown_path.name,
+                "--to",
+                "pdf",
+                "--output",
+                output_path.name,
+            ],
+            cwd=markdown_path.parent,
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+
+def _format_quarto_error(exc: subprocess.CalledProcessError) -> str:
+    stderr = (exc.stderr or "").strip()
+    if stderr:
+        return f"quarto render failed: {stderr}"
+    return f"quarto render failed with exit code {exc.returncode}."
 
 
 def _format_result(result: ProjectScenarioResult) -> str:

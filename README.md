@@ -204,6 +204,20 @@ The same scenario can be run from an installed virtualenv:
 etes-calc run sample_data/generic_dairy_etes_scenario.yaml
 ```
 
+For a fuller PDF report rendered through Quarto:
+
+```bash
+etes-calc report sample_data/generic_dairy_etes_scenario.yaml --output reports/generic_dairy.pdf
+```
+
+The command writes a sidecar Markdown file with the same stem as the PDF, then
+uses `quarto render` to produce the PDF. The report includes an executive
+summary, headline comparison metrics, cost breakdowns, project component costs,
+heat supply split, electricity input split, and ETES store and dispatch
+assumptions.
+PDF rendering requires the `quarto` executable and a local Quarto-compatible PDF
+engine.
+
 The base case and project must target the same heat streams. Absolute base and
 project costs are returned for auditability, but decision metrics should use the
 incremental result.
@@ -333,6 +347,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements-dev.txt
 python -m pip install --editable .
 etes-calc run sample_data/generic_dairy_etes_scenario.yaml
+etes-calc report sample_data/generic_dairy_etes_scenario.yaml --output reports/generic_dairy.pdf
 ```
 
 ## Quality Checks
