@@ -72,6 +72,34 @@ def test_simulate_etes_store_applies_standing_loss():
     assert result.summary.energy.total_loss_kwh == pytest.approx(10)
 
 
+def test_simulate_etes_store_can_block_charging_by_timestep():
+    """Dispatch policy inputs should be able to block charging on selected rows."""
+    profile = _read_profile(
+        "timestamp,heat_kw:steam:medium=steam:temp_c=220\n"
+        "2026-01-01T00:00:00+13:00,0\n"
+        "2026-01-01T01:00:00+13:00,8\n"
+    )
+    config = EtesStoreConfig(
+        storage_capacity_kwh=16,
+        charge_power_kw_e=12,
+        discharge_power_kw_th=8,
+        round_trip_efficiency=0.75,
+        standing_loss_fraction_per_hour=0,
+    )
+
+    result = simulate_etes_store(
+        profile,
+        config,
+        charge_allowed_by_timestep=(True, False),
+    )
+
+    assert result.timesteps[0].energy.electricity_input_kwh == 12
+    assert result.timesteps[0].soc_end_kwh == 9
+    assert result.timesteps[1].energy.electricity_input_kwh == 0
+    assert result.timesteps[1].energy.supplied_heat_kwh == 8
+    assert result.timesteps[1].soc_end_kwh == 1
+
+
 def test_simulate_etes_store_can_target_one_heat_stream():
     """The simulator should be able to run against a subset of streams."""
     profile = _read_profile(

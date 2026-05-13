@@ -30,7 +30,10 @@ project:
     - steam
     - hot_water
   dispatch_strategy:
-    name: greedy_charge_then_discharge
+    name: tou_charge_then_discharge
+    charge_rate_names:
+      - summer_night
+      - winter_night
   store:
     storage_capacity_kwh: 250000
     charge_power_kw_e: 120000

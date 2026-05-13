@@ -40,6 +40,7 @@ ANNUAL_PROFILE_BASIS = "annual"
 DIRECT_ELECTRIC_HEAT_TECHNOLOGY = "direct_electric_heat"
 ETES_TECHNOLOGY = "etes"
 GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY = "greedy_charge_then_discharge"
+TOU_CHARGE_THEN_DISCHARGE_STRATEGY = "tou_charge_then_discharge"
 
 
 class ScenarioError(ValueError):
@@ -71,6 +72,7 @@ class EtesDispatchStrategy:
     """Named ETES operating strategy."""
 
     name: str
+    charge_rate_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,7 +254,16 @@ def _evaluate_project(
     discount_rate: float,
     tariff: EnergyTariff,
 ) -> ProjectCaseResult:
-    simulation = simulate_etes_store(profile, config.store, heat_stream_ids)
+    simulation = simulate_etes_store(
+        profile,
+        config.store,
+        heat_stream_ids,
+        charge_allowed_by_timestep=_resolve_charge_permissions(
+            profile,
+            tariff,
+            config.dispatch_strategy,
+        ),
+    )
     electricity_cost_nzd = _calculate_import_cost(
         tariff,
         tuple(
@@ -328,6 +339,24 @@ def _calculate_import_cost(
         raise ScenarioError(str(exc)) from exc
 
 
+def _resolve_charge_permissions(
+    profile: DemandProfile,
+    tariff: EnergyTariff,
+    dispatch_strategy: EtesDispatchStrategy,
+) -> tuple[bool, ...] | None:
+    if dispatch_strategy.name == GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY:
+        return None
+
+    charge_rate_names = set(dispatch_strategy.charge_rate_names)
+    try:
+        return tuple(
+            tariff.import_rate_at(row.timestamp).name in charge_rate_names
+            for row in profile.rows
+        )
+    except TariffError as exc:
+        raise ScenarioError(str(exc)) from exc
+
+
 def _resolve_stream_ids(
     profile: DemandProfile, heat_stream_ids: tuple[str, ...] | None
 ) -> tuple[str, ...]:
@@ -392,6 +421,10 @@ def _validate_scenario_cases(config: ProjectScenarioConfig) -> None:
         config.project.economics.tariff_id,
         "project.economics.tariff_id",
     )
+    _validate_dispatch_strategy_for_tariff(
+        config.project.dispatch_strategy,
+        tariffs_by_id[config.project.economics.tariff_id],
+    )
 
 
 def _tariffs_by_id(tariffs: Sequence[EnergyTariff]) -> dict[str, EnergyTariff]:
@@ -423,10 +456,46 @@ def _validate_technology(value: str, expected_value: str, field_name: str) -> No
 
 
 def _validate_dispatch_strategy(config: EtesDispatchStrategy) -> None:
-    if config.name != GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY:
+    if config.name not in (
+        GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY,
+        TOU_CHARGE_THEN_DISCHARGE_STRATEGY,
+    ):
         raise ScenarioError(
-            "project.dispatch_strategy.name must be "
-            f"'{GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY}'."
+            "project.dispatch_strategy.name must be one of: "
+            f"{GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY}, "
+            f"{TOU_CHARGE_THEN_DISCHARGE_STRATEGY}."
+        )
+    if config.name == GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY:
+        if config.charge_rate_names:
+            raise ScenarioError(
+                "project.dispatch_strategy.charge_rate_names is only valid for "
+                f"'{TOU_CHARGE_THEN_DISCHARGE_STRATEGY}'."
+            )
+        return
+
+    if not config.charge_rate_names:
+        raise ScenarioError(
+            "project.dispatch_strategy.charge_rate_names must list at least one "
+            "import tariff rate for TOU charging."
+        )
+    if len(set(config.charge_rate_names)) != len(config.charge_rate_names):
+        raise ScenarioError(
+            "project.dispatch_strategy.charge_rate_names cannot contain repeats."
+        )
+
+
+def _validate_dispatch_strategy_for_tariff(
+    config: EtesDispatchStrategy, tariff: EnergyTariff
+) -> None:
+    if config.name != TOU_CHARGE_THEN_DISCHARGE_STRATEGY:
+        return
+
+    import_rate_names = {rate.name for rate in tariff.import_rates}
+    unknown_rate_names = sorted(set(config.charge_rate_names) - import_rate_names)
+    if unknown_rate_names:
+        raise ScenarioError(
+            "project.dispatch_strategy.charge_rate_names references unknown import "
+            f"tariff rate(s): {', '.join(unknown_rate_names)}."
         )
 
 
@@ -611,9 +680,17 @@ def _parse_project(data: Mapping[str, Any]) -> EtesProjectScenario:
 
 
 def _parse_dispatch_strategy(data: Mapping[str, Any]) -> EtesDispatchStrategy:
-    _validate_fields(data, "scenario.project.dispatch_strategy", {"name"})
+    _validate_fields(
+        data,
+        "scenario.project.dispatch_strategy",
+        {"name"},
+        {"charge_rate_names"},
+    )
     dispatch_strategy = EtesDispatchStrategy(
-        name=_require_text(data, "name", "scenario.project.dispatch_strategy")
+        name=_require_text(data, "name", "scenario.project.dispatch_strategy"),
+        charge_rate_names=_optional_text_tuple(
+            data, "charge_rate_names", "scenario.project.dispatch_strategy"
+        ),
     )
     _validate_dispatch_strategy(dispatch_strategy)
     return dispatch_strategy
@@ -703,8 +780,12 @@ def _require_child_mapping(
 
 
 def _validate_fields(
-    data: Mapping[str, Any], section_name: str, expected_fields: set[str]
+    data: Mapping[str, Any],
+    section_name: str,
+    expected_fields: set[str],
+    optional_fields: set[str] | None = None,
 ) -> None:
+    optional_fields = optional_fields or set()
     actual_fields = set(data)
     missing_fields = sorted(expected_fields - actual_fields)
     if missing_fields:
@@ -713,7 +794,7 @@ def _validate_fields(
             f"{', '.join(missing_fields)}."
         )
 
-    unknown_fields = sorted(actual_fields - expected_fields)
+    unknown_fields = sorted(actual_fields - expected_fields - optional_fields)
     if unknown_fields:
         raise ScenarioError(
             f"{section_name} contains unknown field(s): "
@@ -745,6 +826,25 @@ def _require_heat_stream_ids(
     if len(set(heat_stream_ids)) != len(heat_stream_ids):
         raise ScenarioError(f"{section_name}.heat_stream_ids cannot contain repeats.")
     return heat_stream_ids
+
+
+def _optional_text_tuple(
+    data: Mapping[str, Any], key: str, section_name: str
+) -> tuple[str, ...]:
+    if key not in data:
+        return ()
+    return _require_text_tuple(data, key, section_name)
+
+
+def _require_text_tuple(
+    data: Mapping[str, Any], key: str, section_name: str
+) -> tuple[str, ...]:
+    value = _require_list(data, key, section_name)
+    if not value:
+        raise ScenarioError(f"{section_name}.{key} must not be empty.")
+    if not all(isinstance(item, str) and item for item in value):
+        raise ScenarioError(f"{section_name}.{key} must contain strings.")
+    return tuple(value)
 
 
 def _require_months(

@@ -1,5 +1,6 @@
 """Tests for explicit project-vs-base scenario runs."""
 
+from dataclasses import replace
 from datetime import time
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from eeca_etes_calculator.scenario import (
     DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
     ETES_TECHNOLOGY,
     GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY,
+    TOU_CHARGE_THEN_DISCHARGE_STRATEGY,
     DirectElectricHeatBaseCase,
     EtesDispatchStrategy,
     EtesProjectScenario,
@@ -122,11 +124,14 @@ def test_load_project_scenario_config_runs_committed_sample():
     assert config.demand_profile_path == SAMPLE_PROFILE_CSV
     assert config.tariffs[0].tariff_id == "site_tou"
     assert config.analysis.discount_rate == 0.07
-    assert (
-        config.project.dispatch_strategy.name == GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY
+    assert config.project.dispatch_strategy.name == TOU_CHARGE_THEN_DISCHARGE_STRATEGY
+    assert config.project.dispatch_strategy.charge_rate_names == (
+        "summer_night",
+        "winter_night",
     )
     assert result.project.simulation.summary.timestep_count == 8760
-    assert result.incremental.costs.total_nzd > 0
+    assert result.project.economics.costs.electricity_nzd > 0
+    assert result.incremental.project_unmet_heat_kwh >= 0
 
 
 def test_load_project_scenario_config_resolves_profile_relative_to_yaml(tmp_path):
@@ -193,7 +198,7 @@ def test_load_project_scenario_config_rejects_unknown_dispatch_strategy(tmp_path
     scenario_path = tmp_path / "scenario.yaml"
     scenario_path.write_text(
         _scenario_yaml("profile.csv").replace(
-            GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY,
+            TOU_CHARGE_THEN_DISCHARGE_STRATEGY,
             "tariff_optimised",
         ),
         encoding="utf-8",
@@ -201,6 +206,43 @@ def test_load_project_scenario_config_rejects_unknown_dispatch_strategy(tmp_path
 
     with pytest.raises(ScenarioError, match="dispatch_strategy"):
         load_project_scenario_config(scenario_path)
+
+
+def test_load_project_scenario_config_rejects_unknown_charge_rate_name(tmp_path):
+    """TOU strategy charge rates should refer to project import tariff rates."""
+    scenario_path = tmp_path / "scenario.yaml"
+    scenario_path.write_text(
+        _scenario_yaml("profile.csv").replace("all_day_import", "missing_rate", 1),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ScenarioError, match="unknown import tariff rate"):
+        load_project_scenario_config(scenario_path)
+
+
+def test_run_project_scenario_tou_strategy_only_charges_in_named_rates(tmp_path):
+    """TOU dispatch should block ETES charging outside selected tariff rates."""
+    demand_profile_path = _write_profile(
+        tmp_path,
+        "timestamp,heat_kw:steam:medium=steam:temp_c=220\n"
+        "2026-01-01T00:00:00+13:00,0\n"
+        "2026-01-01T01:00:00+13:00,8\n",
+    )
+    config = _scenario_config(
+        demand_profile_path,
+        dispatch_strategy=EtesDispatchStrategy(
+            name=TOU_CHARGE_THEN_DISCHARGE_STRATEGY,
+            charge_rate_names=("night",),
+        ),
+        tariffs=(_day_night_tariff(),),
+    )
+
+    result = run_project_scenario(config)
+
+    assert result.project.simulation.timesteps[0].energy.electricity_input_kwh == 12
+    assert result.project.simulation.timesteps[1].energy.electricity_input_kwh == 0
+    assert result.project.economics.costs.electricity_nzd == pytest.approx(1.2)
+    assert result.incremental.costs.electricity_nzd == pytest.approx(-1.2)
 
 
 def test_load_project_scenario_config_rejects_unknown_tariff_reference(tmp_path):
@@ -274,7 +316,11 @@ def test_run_project_scenario_rejects_invalid_base_efficiency(tmp_path):
         "timestamp,heat_kw:steam:medium=steam:temp_c=220\n"
         "2026-01-01T00:00:00+13:00,5\n",
     )
-    config = _scenario_config(demand_profile_path, base_thermal_efficiency=0)
+    config = _scenario_config(demand_profile_path)
+    config = replace(
+        config,
+        base_case=replace(config.base_case, thermal_efficiency=0),
+    )
 
     with pytest.raises(ScenarioError, match="thermal_efficiency"):
         run_project_scenario(config)
@@ -284,12 +330,13 @@ def _scenario_config(
     demand_profile_path: Path,
     base_heat_stream_ids: tuple[str, ...] | None = ("steam",),
     project_heat_stream_ids: tuple[str, ...] | None = ("steam",),
-    base_thermal_efficiency: float = 1,
+    dispatch_strategy: EtesDispatchStrategy | None = None,
+    tariffs: tuple[EnergyTariff, ...] | None = None,
 ) -> ProjectScenarioConfig:
     return ProjectScenarioConfig(
         name="Tiny ETES screen",
         demand_profile_path=demand_profile_path,
-        tariffs=_test_tariffs(),
+        tariffs=tariffs or _test_tariffs(),
         analysis=ScenarioAnalysis(
             period_years=10,
             discount_rate=0,
@@ -299,7 +346,7 @@ def _scenario_config(
             name="Direct electric heat",
             technology=DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
             heat_stream_ids=base_heat_stream_ids,
-            thermal_efficiency=base_thermal_efficiency,
+            thermal_efficiency=1,
             economics=AnnualCostAssumptions(
                 capex_nzd=100,
                 asset_life_years=10,
@@ -312,9 +359,8 @@ def _scenario_config(
             name="ETES",
             technology=ETES_TECHNOLOGY,
             heat_stream_ids=project_heat_stream_ids,
-            dispatch_strategy=EtesDispatchStrategy(
-                name=GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY
-            ),
+            dispatch_strategy=dispatch_strategy
+            or EtesDispatchStrategy(name=GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY),
             store=EtesStoreConfig(
                 storage_capacity_kwh=12,
                 charge_power_kw_e=12,
@@ -384,7 +430,9 @@ project:
   heat_stream_ids:
     - steam
   dispatch_strategy:
-    name: greedy_charge_then_discharge
+    name: tou_charge_then_discharge
+    charge_rate_names:
+      - all_day_import
   store:
     storage_capacity_kwh: 12
     charge_power_kw_e: 12
@@ -403,6 +451,38 @@ project:
 
 def _test_tariffs() -> tuple[EnergyTariff, ...]:
     return (_flat_tariff("site_tou", "Site flat test tariff", 0.20, 0.08),)
+
+
+def _day_night_tariff() -> EnergyTariff:
+    return EnergyTariff(
+        tariff_id="site_tou",
+        name="Day night test tariff",
+        import_rates=(
+            TariffRatePeriod(
+                name="night",
+                months=tuple(range(1, 13)),
+                start_time=time(0, 0),
+                end_time=time(1, 0),
+                price_nzd_per_kwh=0.10,
+            ),
+            TariffRatePeriod(
+                name="day",
+                months=tuple(range(1, 13)),
+                start_time=time(1, 0),
+                end_time=time(0, 0),
+                price_nzd_per_kwh=0.30,
+            ),
+        ),
+        export_rates=(
+            TariffRatePeriod(
+                name="all_day_export",
+                months=tuple(range(1, 13)),
+                start_time=time(0, 0),
+                end_time=time(0, 0),
+                price_nzd_per_kwh=0.08,
+            ),
+        ),
+    )
 
 
 def _flat_tariff(

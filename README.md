@@ -239,7 +239,10 @@ project:
     - steam
     - hot_water
   dispatch_strategy:
-    name: greedy_charge_then_discharge
+    name: tou_charge_then_discharge
+    charge_rate_names:
+      - summer_night
+      - winter_night
   store:
     storage_capacity_kwh: 250000
     charge_power_kw_e: 120000
@@ -291,10 +294,12 @@ model exported electricity later.
 
 The YAML contract is intentionally strict: unknown fields are rejected, and all
 current analysis, tariff, project, base-case, store, dispatch, and economic
-inputs must be named explicitly. The only dispatch strategy currently supported is
-`greedy_charge_then_discharge`: each timestep applies standing losses, charges
-the store as much as the charge power and remaining capacity allow, then
-discharges as much as needed and possible to meet the selected heat demand.
+inputs must be named explicitly. Two deterministic ETES dispatch strategies are
+currently supported. `greedy_charge_then_discharge` charges whenever storage
+capacity and charge power allow, then discharges to meet demand. The
+`tou_charge_then_discharge` strategy only charges during named import tariff
+rates in `charge_rate_names`, then discharges whenever heat demand exists and
+stored heat is available.
 Asset lives must currently be at least as long as `analysis.period_years`;
 shorter-lived assets will require explicit replacement modelling.
 

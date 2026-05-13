@@ -96,17 +96,30 @@ def simulate_etes_store(
     profile: DemandProfile,
     config: EtesStoreConfig,
     heat_stream_ids: Sequence[str] | None = None,
+    charge_allowed_by_timestep: Sequence[bool] | None = None,
 ) -> SimulationResult:
     """Simulate a simple ETES store against a clean demand profile."""
     _validate_config(config)
     requested_stream_ids = resolve_heat_stream_ids(profile, heat_stream_ids)
     durations = infer_timestep_durations(profile.rows)
+    charge_permissions = _resolve_charge_permissions(
+        profile.rows, charge_allowed_by_timestep
+    )
 
     soc_kwh = config.initial_soc_kwh
     timesteps = []
-    for row, duration_hours in zip(profile.rows, durations, strict=True):
+    for row, duration_hours, charge_allowed in zip(
+        profile.rows, durations, charge_permissions, strict=True
+    ):
         timestep = _simulate_timestep(
-            row, requested_stream_ids, config, duration_hours, soc_kwh
+            row,
+            requested_stream_ids,
+            config,
+            _TimestepDispatch(
+                duration_hours=duration_hours,
+                soc_start_kwh=soc_kwh,
+                charge_allowed=charge_allowed,
+            ),
         )
         timesteps.append(timestep)
         soc_kwh = timestep.soc_end_kwh
@@ -119,28 +132,43 @@ def simulate_etes_store(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _TimestepDispatch:
+    duration_hours: float
+    soc_start_kwh: float
+    charge_allowed: bool
+
+
 def _simulate_timestep(
     row: DemandProfileRow,
     heat_stream_ids: Sequence[str],
     config: EtesStoreConfig,
-    duration_hours: float,
-    soc_start_kwh: float,
+    dispatch: _TimestepDispatch,
 ) -> SimulationTimestep:
     standing_loss_kwh = _calculate_standing_loss(
-        soc_start_kwh, config.standing_loss_fraction_per_hour, duration_hours
+        dispatch.soc_start_kwh,
+        config.standing_loss_fraction_per_hour,
+        dispatch.duration_hours,
     )
-    soc_after_loss_kwh = soc_start_kwh - standing_loss_kwh
-    charge_result = _calculate_charge(config, duration_hours, soc_after_loss_kwh)
-    heat_demand_kwh = _calculate_heat_demand(row, heat_stream_ids, duration_hours)
+    soc_after_loss_kwh = dispatch.soc_start_kwh - standing_loss_kwh
+    charge_result = _calculate_charge(
+        config,
+        dispatch.duration_hours,
+        soc_after_loss_kwh,
+        dispatch.charge_allowed,
+    )
+    heat_demand_kwh = _calculate_heat_demand(
+        row, heat_stream_ids, dispatch.duration_hours
+    )
     supplied_heat_kwh = min(
         heat_demand_kwh,
-        config.discharge_power_kw_th * duration_hours,
+        config.discharge_power_kw_th * dispatch.duration_hours,
         soc_after_loss_kwh + charge_result.charged_heat_kwh,
     )
 
     return SimulationTimestep(
         timestamp=row.timestamp,
-        duration_hours=duration_hours,
+        duration_hours=dispatch.duration_hours,
         energy=TimestepEnergy(
             heat_demand_kwh=heat_demand_kwh,
             electricity_input_kwh=charge_result.electricity_input_kwh,
@@ -150,7 +178,7 @@ def _simulate_timestep(
             standing_loss_kwh=standing_loss_kwh,
             conversion_loss_kwh=charge_result.conversion_loss_kwh,
         ),
-        soc_start_kwh=soc_start_kwh,
+        soc_start_kwh=dispatch.soc_start_kwh,
         soc_end_kwh=(
             soc_after_loss_kwh + charge_result.charged_heat_kwh - supplied_heat_kwh
         ),
@@ -165,8 +193,18 @@ class _ChargeResult:
 
 
 def _calculate_charge(
-    config: EtesStoreConfig, duration_hours: float, current_soc_kwh: float
+    config: EtesStoreConfig,
+    duration_hours: float,
+    current_soc_kwh: float,
+    charge_allowed: bool,
 ) -> _ChargeResult:
+    if not charge_allowed:
+        return _ChargeResult(
+            electricity_input_kwh=0.0,
+            charged_heat_kwh=0.0,
+            conversion_loss_kwh=0.0,
+        )
+
     available_electricity_kwh = config.charge_power_kw_e * duration_hours
     storage_room_kwh = config.storage_capacity_kwh - current_soc_kwh
     capacity_limited_electricity_kwh = storage_room_kwh / config.round_trip_efficiency
@@ -254,6 +292,22 @@ def infer_timestep_durations(rows: Sequence[DemandProfileRow]) -> tuple[float, .
         for current_row, next_row in zip(rows[:-1], rows[1:])
     ]
     return tuple(durations + [durations[-1]])
+
+
+def _resolve_charge_permissions(
+    rows: Sequence[DemandProfileRow],
+    charge_allowed_by_timestep: Sequence[bool] | None,
+) -> tuple[bool, ...]:
+    if charge_allowed_by_timestep is None:
+        return tuple(True for _ in rows)
+
+    if len(charge_allowed_by_timestep) != len(rows):
+        raise SimulationError(
+            "charge_allowed_by_timestep must have one value per demand profile row."
+        )
+    if not all(isinstance(item, bool) for item in charge_allowed_by_timestep):
+        raise SimulationError("charge_allowed_by_timestep values must be booleans.")
+    return tuple(charge_allowed_by_timestep)
 
 
 def _duration_hours(current_timestamp: datetime, next_timestamp: datetime) -> float:
