@@ -198,6 +198,12 @@ print(result.incremental.costs.total_nzd)
 print(result.incremental.electricity_input_kwh)
 ```
 
+The same scenario can be run from an installed virtualenv:
+
+```bash
+etes-calc run sample_data/generic_dairy_etes_scenario.yaml
+```
+
 The base case and project must target the same heat streams. Absolute base and
 project costs are returned for auditability, but decision metrics should use the
 incremental result.
@@ -312,6 +318,8 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements-dev.txt
+python -m pip install --editable .
+etes-calc run sample_data/generic_dairy_etes_scenario.yaml
 ```
 
 ## Quality Checks
