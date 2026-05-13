@@ -181,7 +181,7 @@ of scope for this baseline.
 
 ## Scenario Runner
 
-The scenario runner is the orchestration layer that a future CLI should call. It
+The scenario runner is the orchestration layer used by the CLI. It
 loads an explicit YAML scenario file, loads the referenced demand profile,
 evaluates an explicit base case, evaluates an explicit ETES project case, and
 returns incremental project-minus-base results.
@@ -250,18 +250,27 @@ project:
       - summer_night
       - winter_night
   store:
-    storage_capacity_kwh: 250000
-    charge_power_kw_e: 120000
-    discharge_power_kw_th: 120000
+    storage_capacity_kwh: 500000
+    charge_power_kw_e: 240000
+    discharge_power_kw_th: 240000
     round_trip_efficiency: 0.85
     standing_loss_fraction_per_hour: 0.0005
     initial_soc_kwh: 0
   economics:
-    capex_nzd: 20000000
+    capex_nzd: 40000000
     asset_life_years: 20
     tariff_id: site_tou
-    fixed_om_nzd_per_year: 250000
+    fixed_om_nzd_per_year: 500000
     variable_om_nzd_per_kwh_th: 0.002
+  failover:
+    technology: direct_electric_heat
+    thermal_efficiency: 1.0
+    economics:
+      capex_nzd: 0
+      asset_life_years: 20
+      tariff_id: site_tou
+      fixed_om_nzd_per_year: 0
+      variable_om_nzd_per_kwh_th: 0
 ```
 
 Tariffs can be embedded under `tariffs.items` or loaded from a separate YAML
@@ -306,6 +315,10 @@ capacity and charge power allow, then discharges to meet demand. The
 `tou_charge_then_discharge` strategy only charges during named import tariff
 rates in `charge_rate_names`, then discharges whenever heat demand exists and
 stored heat is available.
+The project case also requires explicit direct-electric failover so project
+economics compare the same heat service as the base case. ETES-supplied heat and
+failover-supplied heat are reported separately, while project totals include
+both.
 Asset lives must currently be at least as long as `analysis.period_years`;
 shorter-lived assets will require explicit replacement modelling.
 

@@ -62,6 +62,15 @@ def _format_result(result: ProjectScenarioResult) -> str:
     base = result.base_case.economics
     project = result.project.economics
     incremental = result.incremental
+    total_project_heat_kwh = project.heat_supplied_kwh + project.unserved_heat_kwh
+    etes_heat_share = _format_percent(
+        project.etes.heat_supplied_kwh,
+        total_project_heat_kwh,
+    )
+    failover_heat_share = _format_percent(
+        project.failover.heat_supplied_kwh,
+        total_project_heat_kwh,
+    )
 
     lines = [
         f"Scenario: {result.config.name}",
@@ -95,7 +104,55 @@ def _format_result(result: ProjectScenarioResult) -> str:
             _format_nzd(incremental.costs.total_nzd),
         ),
         "",
-        f"Project unmet heat: {_format_mwh(incremental.project_unmet_heat_kwh)} MWh_th",
+        "Annual cost breakdown (NZD/y)",
+        _format_row("Cost item", "Base case", "Project", "Incremental"),
+        _format_row(
+            "Electricity",
+            _format_nzd(base.costs.electricity_nzd),
+            _format_nzd(project.costs.electricity_nzd),
+            _format_nzd(incremental.costs.electricity_nzd),
+        ),
+        _format_row(
+            "Annualised CAPEX",
+            _format_nzd(base.costs.annualised_capex_nzd),
+            _format_nzd(project.costs.annualised_capex_nzd),
+            _format_nzd(incremental.costs.annualised_capex_nzd),
+        ),
+        _format_row(
+            "Fixed O&M",
+            _format_nzd(base.costs.fixed_om_nzd),
+            _format_nzd(project.costs.fixed_om_nzd),
+            _format_nzd(incremental.costs.fixed_om_nzd),
+        ),
+        _format_row(
+            "Variable O&M",
+            _format_nzd(base.costs.variable_om_nzd),
+            _format_nzd(project.costs.variable_om_nzd),
+            _format_nzd(incremental.costs.variable_om_nzd),
+        ),
+        _format_row(
+            "Total",
+            _format_nzd(base.costs.total_nzd),
+            _format_nzd(project.costs.total_nzd),
+            _format_nzd(incremental.costs.total_nzd),
+        ),
+        "",
+        "Project heat supply",
+        f"ETES: {_format_mwh(project.etes.heat_supplied_kwh)} MWh_th "
+        f"({etes_heat_share})",
+        f"Direct electric failover: "
+        f"{_format_mwh(project.failover.heat_supplied_kwh)} MWh_th "
+        f"({failover_heat_share})",
+        f"Unserved after failover: "
+        f"{_format_mwh(incremental.project_unmet_heat_kwh)} MWh_th",
+        "",
+        "Project electricity input",
+        f"ETES charging: {_format_mwh(project.etes.electricity_input_kwh)} MWh",
+        f"Direct electric failover: "
+        f"{_format_mwh(project.failover.electricity_input_kwh)} MWh",
+        f"Total project electricity: {_format_mwh(project.electricity_input_kwh)} MWh",
+        "",
+        "ETES store",
         f"Final state of charge: "
         f"{_format_mwh(result.project.simulation.summary.final_soc_kwh)} MWh_th",
     ]
@@ -112,6 +169,12 @@ def _format_mwh(value_kwh: float) -> str:
 
 def _format_nzd(value: float) -> str:
     return f"{value:,.0f}"
+
+
+def _format_percent(value: float, total: float) -> str:
+    if total <= 0:
+        return "0.0%"
+    return f"{value / total:.1%}"
 
 
 if __name__ == "__main__":

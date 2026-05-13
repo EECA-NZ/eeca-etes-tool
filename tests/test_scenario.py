@@ -13,6 +13,7 @@ from eeca_etes_calculator.scenario import (
     ETES_TECHNOLOGY,
     GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY,
     TOU_CHARGE_THEN_DISCHARGE_STRATEGY,
+    DirectElectricFailover,
     DirectElectricHeatBaseCase,
     EtesDispatchStrategy,
     EtesProjectScenario,
@@ -103,6 +104,7 @@ def test_run_project_scenario_runs_against_committed_sample():
                 asset_life_years=20,
                 tariff_id="site_tou",
             ),
+            failover=_direct_electric_failover(asset_life_years=20),
         ),
     )
 
@@ -110,6 +112,10 @@ def test_run_project_scenario_runs_against_committed_sample():
 
     assert result.base_case.heat_demand_kwh == pytest.approx(373_720_856)
     assert result.project.simulation.summary.timestep_count == 8760
+    assert result.project.economics.heat_supplied_kwh == pytest.approx(
+        result.base_case.heat_demand_kwh
+    )
+    assert result.project.economics.failover.heat_supplied_kwh > 0
     assert result.incremental.project_unmet_heat_kwh >= 0
     assert result.incremental.project_unmet_heat_kwh < result.base_case.heat_demand_kwh
 
@@ -129,9 +135,16 @@ def test_load_project_scenario_config_runs_committed_sample():
         "summer_night",
         "winter_night",
     )
+    assert config.project.store.storage_capacity_kwh == 500_000
+    assert config.project.store.charge_power_kw_e == 240_000
+    assert config.project.store.discharge_power_kw_th == 240_000
+    assert config.project.economics.capex_nzd == 40_000_000
     assert result.project.simulation.summary.timestep_count == 8760
+    assert result.project.economics.heat_supplied_kwh == pytest.approx(
+        result.base_case.heat_demand_kwh
+    )
     assert result.project.economics.costs.electricity_nzd > 0
-    assert result.incremental.project_unmet_heat_kwh >= 0
+    assert result.incremental.project_unmet_heat_kwh == 0
 
 
 def test_load_project_scenario_config_resolves_profile_relative_to_yaml(tmp_path):
@@ -226,7 +239,7 @@ def test_run_project_scenario_tou_strategy_only_charges_in_named_rates(tmp_path)
         tmp_path,
         "timestamp,heat_kw:steam:medium=steam:temp_c=220\n"
         "2026-01-01T00:00:00+13:00,0\n"
-        "2026-01-01T01:00:00+13:00,8\n",
+        "2026-01-01T01:00:00+13:00,20\n",
     )
     config = _scenario_config(
         demand_profile_path,
@@ -241,8 +254,12 @@ def test_run_project_scenario_tou_strategy_only_charges_in_named_rates(tmp_path)
 
     assert result.project.simulation.timesteps[0].energy.electricity_input_kwh == 12
     assert result.project.simulation.timesteps[1].energy.electricity_input_kwh == 0
-    assert result.project.economics.costs.electricity_nzd == pytest.approx(1.2)
+    assert result.project.economics.etes.heat_supplied_kwh == 8
+    assert result.project.economics.failover.heat_supplied_kwh == 12
+    assert result.project.economics.heat_supplied_kwh == 20
+    assert result.project.economics.costs.electricity_nzd == pytest.approx(4.8)
     assert result.incremental.costs.electricity_nzd == pytest.approx(-1.2)
+    assert result.incremental.project_unmet_heat_kwh == 0
 
 
 def test_load_project_scenario_config_rejects_unknown_tariff_reference(tmp_path):
@@ -375,6 +392,7 @@ def _scenario_config(
                 fixed_om_nzd_per_year=40,
                 variable_om_nzd_per_kwh_th=0.02,
             ),
+            failover=_direct_electric_failover(),
         ),
     )
 
@@ -446,11 +464,32 @@ project:
     tariff_id: site_tou
     fixed_om_nzd_per_year: 40
     variable_om_nzd_per_kwh_th: 0.02
+  failover:
+    technology: direct_electric_heat
+    thermal_efficiency: 1.0
+    economics:
+      capex_nzd: 0
+      asset_life_years: 10
+      tariff_id: site_tou
+      fixed_om_nzd_per_year: 0
+      variable_om_nzd_per_kwh_th: 0
 """
 
 
 def _test_tariffs() -> tuple[EnergyTariff, ...]:
     return (_flat_tariff("site_tou", "Site flat test tariff", 0.20, 0.08),)
+
+
+def _direct_electric_failover(asset_life_years: int = 10) -> DirectElectricFailover:
+    return DirectElectricFailover(
+        technology=DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
+        thermal_efficiency=1,
+        economics=AnnualCostAssumptions(
+            capex_nzd=0,
+            asset_life_years=asset_life_years,
+            tariff_id="site_tou",
+        ),
+    )
 
 
 def _day_night_tariff() -> EnergyTariff:
