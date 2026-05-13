@@ -1,0 +1,35 @@
+tariffs:
+  - id: site_tou
+    name: Site electricity time-of-use tariff
+    import_rates:
+      - name: summer_day
+        months: [1, 2, 3, 10, 11, 12]
+        start_time: "07:00"
+        end_time: "23:00"
+        price_nzd_per_kwh: 0.18
+      - name: summer_night
+        months: [1, 2, 3, 10, 11, 12]
+        start_time: "23:00"
+        end_time: "07:00"
+        price_nzd_per_kwh: 0.10
+      - name: winter_day
+        months: [4, 5, 6, 7, 8, 9]
+        start_time: "07:00"
+        end_time: "23:00"
+        price_nzd_per_kwh: 0.24
+      - name: winter_night
+        months: [4, 5, 6, 7, 8, 9]
+        start_time: "23:00"
+        end_time: "07:00"
+        price_nzd_per_kwh: 0.12
+    export_rates:
+      - name: summer_export
+        months: [1, 2, 3, 10, 11, 12]
+        start_time: "00:00"
+        end_time: "00:00"
+        price_nzd_per_kwh: 0.07
+      - name: winter_export
+        months: [4, 5, 6, 7, 8, 9]
+        start_time: "00:00"
+        end_time: "00:00"
+        price_nzd_per_kwh: 0.09

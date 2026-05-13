@@ -47,12 +47,12 @@ def test_calculate_annual_economics_returns_cost_breakdown():
     assumptions = AnnualCostAssumptions(
         capex_nzd=1_000,
         asset_life_years=10,
-        electricity_price_nzd_per_kwh=0.20,
+        tariff_id="test_tariff",
         fixed_om_nzd_per_year=50,
         variable_om_nzd_per_kwh_th=0.01,
     )
 
-    result = calculate_annual_economics(simulation_result, assumptions, 0)
+    result = calculate_annual_economics(simulation_result, assumptions, 0, 3.75)
 
     assert result.heat_supplied_kwh == 10
     assert result.discount_rate == 0
@@ -71,7 +71,7 @@ def test_calculate_annual_costs_returns_cost_breakdown_without_simulation():
     assumptions = AnnualCostAssumptions(
         capex_nzd=1_000,
         asset_life_years=10,
-        electricity_price_nzd_per_kwh=0.20,
+        tariff_id="test_tariff",
         fixed_om_nzd_per_year=50,
         variable_om_nzd_per_kwh_th=0.01,
     )
@@ -81,6 +81,7 @@ def test_calculate_annual_costs_returns_cost_breakdown_without_simulation():
         electricity_input_kwh=12,
         assumptions=assumptions,
         discount_rate=0,
+        electricity_cost_nzd=2.40,
     )
 
     assert result.costs.total_nzd == pytest.approx(152.50)
@@ -96,10 +97,10 @@ def test_calculate_annual_economics_handles_zero_supplied_heat():
     assumptions = AnnualCostAssumptions(
         capex_nzd=1_000,
         asset_life_years=10,
-        electricity_price_nzd_per_kwh=0.20,
+        tariff_id="test_tariff",
     )
 
-    result = calculate_annual_economics(simulation_result, assumptions, 0)
+    result = calculate_annual_economics(simulation_result, assumptions, 0, 0)
 
     assert result.heat_supplied_kwh == 0
     assert result.levelised_cost_nzd_per_kwh_th is None
@@ -115,11 +116,11 @@ def test_calculate_annual_economics_rejects_negative_assumptions():
     assumptions = AnnualCostAssumptions(
         capex_nzd=1_000,
         asset_life_years=10,
-        electricity_price_nzd_per_kwh=-0.20,
+        tariff_id="",
     )
 
-    with pytest.raises(EconomicsError, match="electricity_price_nzd_per_kwh"):
-        calculate_annual_economics(simulation_result, assumptions, 0)
+    with pytest.raises(EconomicsError, match="tariff_id"):
+        calculate_annual_economics(simulation_result, assumptions, 0, 0)
 
 
 def _simulate_profile(csv_text: str):

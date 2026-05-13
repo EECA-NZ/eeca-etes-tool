@@ -18,7 +18,7 @@ class AnnualCostAssumptions:
 
     capex_nzd: float
     asset_life_years: int
-    electricity_price_nzd_per_kwh: float
+    tariff_id: str
     fixed_om_nzd_per_year: float = 0.0
     variable_om_nzd_per_kwh_th: float = 0.0
 
@@ -64,6 +64,7 @@ def calculate_annual_economics(
     simulation_result: SimulationResult,
     assumptions: AnnualCostAssumptions,
     discount_rate: float,
+    electricity_cost_nzd: float,
 ) -> AnnualEconomicsResult:
     """Calculate simple annual economics from a deterministic simulation result."""
     return calculate_annual_costs(
@@ -71,6 +72,7 @@ def calculate_annual_economics(
         electricity_input_kwh=simulation_result.summary.energy.electricity_input_kwh,
         assumptions=assumptions,
         discount_rate=discount_rate,
+        electricity_cost_nzd=electricity_cost_nzd,
     )
 
 
@@ -79,23 +81,24 @@ def calculate_annual_costs(
     electricity_input_kwh: float,
     assumptions: AnnualCostAssumptions,
     discount_rate: float,
+    electricity_cost_nzd: float,
 ) -> AnnualEconomicsResult:
     """Calculate annual economics from supplied heat and electricity input."""
     _validate_assumptions(assumptions)
     _validate_non_negative(discount_rate, "discount_rate")
     _validate_non_negative(heat_supplied_kwh, "heat_supplied_kwh")
     _validate_non_negative(electricity_input_kwh, "electricity_input_kwh")
+    _validate_non_negative(electricity_cost_nzd, "electricity_cost_nzd")
 
     annualised_capex_nzd = annualise_capex(
         assumptions.capex_nzd,
         assumptions.asset_life_years,
         discount_rate,
     )
-    electricity_nzd = electricity_input_kwh * assumptions.electricity_price_nzd_per_kwh
     variable_om_nzd = heat_supplied_kwh * assumptions.variable_om_nzd_per_kwh_th
     total_nzd = (
         annualised_capex_nzd
-        + electricity_nzd
+        + electricity_cost_nzd
         + assumptions.fixed_om_nzd_per_year
         + variable_om_nzd
     )
@@ -105,7 +108,7 @@ def calculate_annual_costs(
         discount_rate=discount_rate,
         costs=AnnualCostBreakdown(
             annualised_capex_nzd=annualised_capex_nzd,
-            electricity_nzd=electricity_nzd,
+            electricity_nzd=electricity_cost_nzd,
             fixed_om_nzd=assumptions.fixed_om_nzd_per_year,
             variable_om_nzd=variable_om_nzd,
             total_nzd=total_nzd,
@@ -132,12 +135,10 @@ def annualise_capex(
 
 
 def _validate_assumptions(assumptions: AnnualCostAssumptions) -> None:
+    if not assumptions.tariff_id:
+        raise EconomicsError("tariff_id must be a non-empty string.")
     _validate_non_negative(assumptions.capex_nzd, "capex_nzd")
     _validate_asset_life(assumptions.asset_life_years)
-    _validate_non_negative(
-        assumptions.electricity_price_nzd_per_kwh,
-        "electricity_price_nzd_per_kwh",
-    )
     _validate_non_negative(assumptions.fixed_om_nzd_per_year, "fixed_om_nzd_per_year")
     _validate_non_negative(
         assumptions.variable_om_nzd_per_kwh_th,

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import time
 from pathlib import Path
 from typing import Any, Sequence, cast
 
@@ -25,6 +26,14 @@ from eeca_etes_calculator.simulation import (
     infer_timestep_durations,
     resolve_heat_stream_ids,
     simulate_etes_store,
+)
+from eeca_etes_calculator.tariff import (
+    EnergyTariff,
+    TariffError,
+    TariffRatePeriod,
+    TimedEnergy,
+    calculate_import_charge_nzd,
+    validate_tariff,
 )
 
 ANNUAL_PROFILE_BASIS = "annual"
@@ -82,6 +91,7 @@ class ProjectScenarioConfig:
 
     name: str
     demand_profile_path: Path
+    tariffs: tuple[EnergyTariff, ...]
     analysis: ScenarioAnalysis
     base_case: DirectElectricHeatBaseCase
     project: EtesProjectScenario
@@ -140,7 +150,7 @@ def load_project_scenario_config(path: str | Path) -> ProjectScenarioConfig:
     _validate_fields(
         scenario_data,
         "scenario",
-        {"name", "demand_profile", "analysis", "base_case", "project"},
+        {"name", "demand_profile", "tariffs", "analysis", "base_case", "project"},
     )
     demand_profile_path = _resolve_reference_path(
         scenario_path,
@@ -149,6 +159,10 @@ def load_project_scenario_config(path: str | Path) -> ProjectScenarioConfig:
     config = ProjectScenarioConfig(
         name=_require_text(scenario_data, "name", "scenario"),
         demand_profile_path=demand_profile_path,
+        tariffs=_parse_tariff_source(
+            _require_child_mapping(scenario_data, "tariffs", "scenario"),
+            scenario_path,
+        ),
         analysis=_parse_analysis(
             _require_child_mapping(scenario_data, "analysis", "scenario")
         ),
@@ -172,18 +186,21 @@ def run_project_scenario(config: ProjectScenarioConfig) -> ProjectScenarioResult
     project_stream_ids = _resolve_stream_ids(profile, config.project.heat_stream_ids)
     _validate_comparable_streams(base_stream_ids, project_stream_ids)
     _validate_base_case(config.base_case)
+    tariffs_by_id = _tariffs_by_id(config.tariffs)
 
     base_case = _evaluate_base_case(
         profile,
         config.base_case,
         base_stream_ids,
         config.analysis.discount_rate,
+        tariffs_by_id[config.base_case.economics.tariff_id],
     )
     project = _evaluate_project(
         profile,
         config.project,
         project_stream_ids,
         config.analysis.discount_rate,
+        tariffs_by_id[config.project.economics.tariff_id],
     )
     return ProjectScenarioResult(
         config=config,
@@ -204,9 +221,16 @@ def _evaluate_base_case(
     config: DirectElectricHeatBaseCase,
     heat_stream_ids: tuple[str, ...],
     discount_rate: float,
+    tariff: EnergyTariff,
 ) -> BaseCaseResult:
-    heat_demand_kwh = _calculate_heat_demand(profile, heat_stream_ids)
-    electricity_input_kwh = heat_demand_kwh / config.thermal_efficiency
+    timed_electricity = _calculate_base_case_electricity(
+        profile, heat_stream_ids, config.thermal_efficiency
+    )
+    heat_demand_kwh = sum(
+        item.energy_kwh * config.thermal_efficiency for item in timed_electricity
+    )
+    electricity_input_kwh = sum(item.energy_kwh for item in timed_electricity)
+    electricity_cost_nzd = _calculate_import_cost(tariff, timed_electricity)
     return BaseCaseResult(
         config=config,
         heat_stream_ids=heat_stream_ids,
@@ -216,6 +240,7 @@ def _evaluate_base_case(
             electricity_input_kwh=electricity_input_kwh,
             assumptions=config.economics,
             discount_rate=discount_rate,
+            electricity_cost_nzd=electricity_cost_nzd,
         ),
     )
 
@@ -225,8 +250,19 @@ def _evaluate_project(
     config: EtesProjectScenario,
     heat_stream_ids: tuple[str, ...],
     discount_rate: float,
+    tariff: EnergyTariff,
 ) -> ProjectCaseResult:
     simulation = simulate_etes_store(profile, config.store, heat_stream_ids)
+    electricity_cost_nzd = _calculate_import_cost(
+        tariff,
+        tuple(
+            TimedEnergy(
+                timestamp=timestep.timestamp,
+                energy_kwh=timestep.energy.electricity_input_kwh,
+            )
+            for timestep in simulation.timesteps
+        ),
+    )
     return ProjectCaseResult(
         config=config,
         simulation=simulation,
@@ -234,6 +270,7 @@ def _evaluate_project(
             simulation,
             config.economics,
             discount_rate,
+            electricity_cost_nzd,
         ),
     )
 
@@ -265,15 +302,30 @@ def _calculate_incremental_result(
     )
 
 
-def _calculate_heat_demand(
-    profile: DemandProfile, heat_stream_ids: Sequence[str]
-) -> float:
+def _calculate_base_case_electricity(
+    profile: DemandProfile, heat_stream_ids: Sequence[str], thermal_efficiency: float
+) -> tuple[TimedEnergy, ...]:
     durations = infer_timestep_durations(profile.rows)
-    return sum(
-        sum(row.heat_kw_by_stream[stream_id] for stream_id in heat_stream_ids)
-        * duration_hours
+    return tuple(
+        TimedEnergy(
+            timestamp=row.timestamp,
+            energy_kwh=(
+                sum(row.heat_kw_by_stream[stream_id] for stream_id in heat_stream_ids)
+                * duration_hours
+                / thermal_efficiency
+            ),
+        )
         for row, duration_hours in zip(profile.rows, durations, strict=True)
     )
+
+
+def _calculate_import_cost(
+    tariff: EnergyTariff, timed_electricity: Sequence[TimedEnergy]
+) -> float:
+    try:
+        return calculate_import_charge_nzd(tariff, timed_electricity)
+    except TariffError as exc:
+        raise ScenarioError(str(exc)) from exc
 
 
 def _resolve_stream_ids(
@@ -310,6 +362,7 @@ def _validate_analysis(config: ScenarioAnalysis) -> None:
 
 
 def _validate_scenario_cases(config: ProjectScenarioConfig) -> None:
+    tariffs_by_id = _tariffs_by_id(config.tariffs)
     _validate_technology(
         config.base_case.technology,
         DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
@@ -329,6 +382,39 @@ def _validate_scenario_cases(config: ProjectScenarioConfig) -> None:
         config.analysis.period_years,
         "project.economics.asset_life_years",
     )
+    _validate_tariff_reference(
+        tariffs_by_id,
+        config.base_case.economics.tariff_id,
+        "base_case.economics.tariff_id",
+    )
+    _validate_tariff_reference(
+        tariffs_by_id,
+        config.project.economics.tariff_id,
+        "project.economics.tariff_id",
+    )
+
+
+def _tariffs_by_id(tariffs: Sequence[EnergyTariff]) -> dict[str, EnergyTariff]:
+    if not tariffs:
+        raise ScenarioError("At least one tariff must be specified.")
+
+    tariff_by_id: dict[str, EnergyTariff] = {}
+    for tariff in tariffs:
+        try:
+            validate_tariff(tariff)
+        except TariffError as exc:
+            raise ScenarioError(str(exc)) from exc
+        if tariff.tariff_id in tariff_by_id:
+            raise ScenarioError(f"Duplicate tariff id: {tariff.tariff_id}.")
+        tariff_by_id[tariff.tariff_id] = tariff
+    return tariff_by_id
+
+
+def _validate_tariff_reference(
+    tariffs_by_id: Mapping[str, EnergyTariff], tariff_id: str, field_name: str
+) -> None:
+    if tariff_id not in tariffs_by_id:
+        raise ScenarioError(f"{field_name} references unknown tariff: {tariff_id}.")
 
 
 def _validate_technology(value: str, expected_value: str, field_name: str) -> None:
@@ -369,6 +455,95 @@ def _parse_analysis(data: Mapping[str, Any]) -> ScenarioAnalysis:
     )
     _validate_analysis(analysis)
     return analysis
+
+
+def _parse_tariff_source(
+    data: Mapping[str, Any], scenario_path: Path
+) -> tuple[EnergyTariff, ...]:
+    if "file" in data:
+        _validate_fields(data, "scenario.tariffs", {"file"})
+        tariff_path = _resolve_reference_path(
+            scenario_path,
+            _require_text(data, "file", "scenario.tariffs"),
+        )
+        tariff_data = _require_mapping(
+            _load_yaml_file(tariff_path, "tariff file"), "tariff file"
+        )
+        _validate_fields(tariff_data, "tariff file", {"tariffs"})
+        return _parse_tariff_items(
+            _require_list(tariff_data, "tariffs", "tariff file"),
+            "tariff file.tariffs",
+        )
+
+    _validate_fields(data, "scenario.tariffs", {"items"})
+    return _parse_tariff_items(
+        _require_list(data, "items", "scenario.tariffs"),
+        "scenario.tariffs.items",
+    )
+
+
+def _load_yaml_file(path: Path, label: str) -> Any:
+    with path.open(encoding="utf-8") as yaml_file:
+        try:
+            return yaml.safe_load(yaml_file)
+        except yaml.YAMLError as exc:
+            raise ScenarioError(f"Could not parse {label} YAML: {exc}") from exc
+
+
+def _parse_tariff_items(data: list[Any], section_name: str) -> tuple[EnergyTariff, ...]:
+    if not data:
+        raise ScenarioError(f"{section_name} must contain at least one tariff.")
+
+    tariffs = tuple(
+        _parse_tariff(_require_mapping(item, f"{section_name}[{index}]"), index)
+        for index, item in enumerate(data)
+    )
+    _tariffs_by_id(tariffs)
+    return tariffs
+
+
+def _parse_tariff(data: Mapping[str, Any], index: int) -> EnergyTariff:
+    section_name = f"tariff[{index}]"
+    _validate_fields(data, section_name, {"id", "name", "import_rates", "export_rates"})
+    return EnergyTariff(
+        tariff_id=_require_text(data, "id", section_name),
+        name=_require_text(data, "name", section_name),
+        import_rates=_parse_rate_periods(
+            _require_list(data, "import_rates", section_name),
+            f"{section_name}.import_rates",
+        ),
+        export_rates=_parse_rate_periods(
+            _require_list(data, "export_rates", section_name),
+            f"{section_name}.export_rates",
+        ),
+    )
+
+
+def _parse_rate_periods(
+    data: list[Any], section_name: str
+) -> tuple[TariffRatePeriod, ...]:
+    if not data:
+        raise ScenarioError(f"{section_name} must contain at least one rate period.")
+    return tuple(
+        _parse_rate_period(_require_mapping(item, f"{section_name}[{index}]"), index)
+        for index, item in enumerate(data)
+    )
+
+
+def _parse_rate_period(data: Mapping[str, Any], index: int) -> TariffRatePeriod:
+    section_name = f"rate[{index}]"
+    _validate_fields(
+        data,
+        section_name,
+        {"name", "months", "start_time", "end_time", "price_nzd_per_kwh"},
+    )
+    return TariffRatePeriod(
+        name=_require_text(data, "name", section_name),
+        months=_require_months(data, "months", section_name),
+        start_time=_require_time(data, "start_time", section_name),
+        end_time=_require_time(data, "end_time", section_name),
+        price_nzd_per_kwh=_require_float(data, "price_nzd_per_kwh", section_name),
+    )
 
 
 def _parse_base_case(data: Mapping[str, Any]) -> DirectElectricHeatBaseCase:
@@ -488,7 +663,7 @@ def _parse_economics(
         {
             "capex_nzd",
             "asset_life_years",
-            "electricity_price_nzd_per_kwh",
+            "tariff_id",
             "fixed_om_nzd_per_year",
             "variable_om_nzd_per_kwh_th",
         },
@@ -496,9 +671,7 @@ def _parse_economics(
     return AnnualCostAssumptions(
         capex_nzd=_require_float(data, "capex_nzd", section_name),
         asset_life_years=_require_int(data, "asset_life_years", section_name),
-        electricity_price_nzd_per_kwh=_require_float(
-            data, "electricity_price_nzd_per_kwh", section_name
-        ),
+        tariff_id=_require_text(data, "tariff_id", section_name),
         fixed_om_nzd_per_year=_require_float(
             data, "fixed_om_nzd_per_year", section_name
         ),
@@ -572,6 +745,32 @@ def _require_heat_stream_ids(
     if len(set(heat_stream_ids)) != len(heat_stream_ids):
         raise ScenarioError(f"{section_name}.heat_stream_ids cannot contain repeats.")
     return heat_stream_ids
+
+
+def _require_months(
+    data: Mapping[str, Any], key: str, section_name: str
+) -> tuple[int, ...]:
+    value = _require_list(data, key, section_name)
+    if not value:
+        raise ScenarioError(f"{section_name}.{key} must not be empty.")
+    if any(isinstance(item, bool) or not isinstance(item, int) for item in value):
+        raise ScenarioError(f"{section_name}.{key} must contain month numbers.")
+    return tuple(value)
+
+
+def _require_time(data: Mapping[str, Any], key: str, section_name: str) -> time:
+    value = _require_text(data, key, section_name)
+    try:
+        return time.fromisoformat(value)
+    except ValueError as exc:
+        raise ScenarioError(f"{section_name}.{key} must use HH:MM format.") from exc
+
+
+def _require_list(data: Mapping[str, Any], key: str, section_name: str) -> list[Any]:
+    value = data[key]
+    if not isinstance(value, list):
+        raise ScenarioError(f"{section_name}.{key} must be a list.")
+    return value
 
 
 def _require_float(data: Mapping[str, Any], key: str, section_name: str) -> float:

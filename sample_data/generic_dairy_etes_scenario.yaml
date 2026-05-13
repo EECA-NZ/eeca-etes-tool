@@ -1,6 +1,9 @@
 name: Generic dairy ETES screen
 demand_profile: generic_dairy_heat_demand_profile.csv
 
+tariffs:
+  file: generic_dairy_site_tariffs.yaml
+
 analysis:
   period_years: 20
   discount_rate: 0.07
@@ -16,7 +19,7 @@ base_case:
   economics:
     capex_nzd: 0
     asset_life_years: 20
-    electricity_price_nzd_per_kwh: 0.12
+    tariff_id: site_tou
     fixed_om_nzd_per_year: 0
     variable_om_nzd_per_kwh_th: 0
 
@@ -38,6 +41,6 @@ project:
   economics:
     capex_nzd: 20000000
     asset_life_years: 20
-    electricity_price_nzd_per_kwh: 0.12
+    tariff_id: site_tou
     fixed_om_nzd_per_year: 250000
     variable_om_nzd_per_kwh_th: 0.002

@@ -1,5 +1,6 @@
 """Tests for explicit project-vs-base scenario runs."""
 
+from datetime import time
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,7 @@ from eeca_etes_calculator.scenario import (
     run_project_scenario,
 )
 from eeca_etes_calculator.simulation import EtesStoreConfig
+from eeca_etes_calculator.tariff import EnergyTariff, TariffRatePeriod
 
 SAMPLE_PROFILE_CSV = (
     Path(__file__).resolve().parents[1]
@@ -48,11 +50,11 @@ def test_run_project_scenario_returns_incremental_annual_costs(tmp_path):
     assert result.config.name == "Tiny ETES screen"
     assert result.base_case.heat_demand_kwh == 10
     assert result.base_case.economics.electricity_input_kwh == 10
-    assert result.base_case.economics.costs.total_nzd == pytest.approx(16.55)
+    assert result.base_case.economics.costs.total_nzd == pytest.approx(17.05)
     assert result.project.economics.electricity_input_kwh == pytest.approx(22.666667)
-    assert result.project.economics.costs.total_nzd == pytest.approx(245.866667)
-    assert result.incremental.costs.total_nzd == pytest.approx(229.316667)
-    assert result.incremental.costs.electricity_nzd == pytest.approx(4.166667)
+    assert result.project.economics.costs.total_nzd == pytest.approx(244.733333)
+    assert result.incremental.costs.total_nzd == pytest.approx(227.683333)
+    assert result.incremental.costs.electricity_nzd == pytest.approx(2.533333)
     assert result.incremental.electricity_input_kwh == pytest.approx(12.666667)
     assert result.incremental.heat_supplied_kwh == 0
     assert result.incremental.project_unmet_heat_kwh == 0
@@ -63,6 +65,7 @@ def test_run_project_scenario_runs_against_committed_sample():
     config = ProjectScenarioConfig(
         name="Generic dairy ETES screen",
         demand_profile_path=SAMPLE_PROFILE_CSV,
+        tariffs=(_flat_tariff("site_tou", "Flat site tariff", 0.12, 0.06),),
         analysis=ScenarioAnalysis(
             period_years=20,
             discount_rate=0.07,
@@ -76,7 +79,7 @@ def test_run_project_scenario_runs_against_committed_sample():
             economics=AnnualCostAssumptions(
                 capex_nzd=0,
                 asset_life_years=20,
-                electricity_price_nzd_per_kwh=0.12,
+                tariff_id="site_tou",
             ),
         ),
         project=EtesProjectScenario(
@@ -96,7 +99,7 @@ def test_run_project_scenario_runs_against_committed_sample():
             economics=AnnualCostAssumptions(
                 capex_nzd=20_000_000,
                 asset_life_years=20,
-                electricity_price_nzd_per_kwh=0.12,
+                tariff_id="site_tou",
             ),
         ),
     )
@@ -117,6 +120,7 @@ def test_load_project_scenario_config_runs_committed_sample():
 
     assert config.name == "Generic dairy ETES screen"
     assert config.demand_profile_path == SAMPLE_PROFILE_CSV
+    assert config.tariffs[0].tariff_id == "site_tou"
     assert config.analysis.discount_rate == 0.07
     assert (
         config.project.dispatch_strategy.name == GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY
@@ -199,6 +203,22 @@ def test_load_project_scenario_config_rejects_unknown_dispatch_strategy(tmp_path
         load_project_scenario_config(scenario_path)
 
 
+def test_load_project_scenario_config_rejects_unknown_tariff_reference(tmp_path):
+    """Scenario case economics should reference a declared tariff."""
+    scenario_path = tmp_path / "scenario.yaml"
+    scenario_path.write_text(
+        _scenario_yaml("profile.csv").replace(
+            "tariff_id: site_tou",
+            "tariff_id: missing_tariff",
+            1,
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ScenarioError, match="unknown tariff"):
+        load_project_scenario_config(scenario_path)
+
+
 def test_load_project_scenario_config_rejects_repeated_heat_stream_ids(tmp_path):
     """Scenario YAML heat stream lists should not duplicate demand streams."""
     scenario_path = tmp_path / "scenario.yaml"
@@ -269,6 +289,7 @@ def _scenario_config(
     return ProjectScenarioConfig(
         name="Tiny ETES screen",
         demand_profile_path=demand_profile_path,
+        tariffs=_test_tariffs(),
         analysis=ScenarioAnalysis(
             period_years=10,
             discount_rate=0,
@@ -282,7 +303,7 @@ def _scenario_config(
             economics=AnnualCostAssumptions(
                 capex_nzd=100,
                 asset_life_years=10,
-                electricity_price_nzd_per_kwh=0.15,
+                tariff_id="site_tou",
                 fixed_om_nzd_per_year=5,
                 variable_om_nzd_per_kwh_th=0.005,
             ),
@@ -304,7 +325,7 @@ def _scenario_config(
             economics=AnnualCostAssumptions(
                 capex_nzd=2_000,
                 asset_life_years=10,
-                electricity_price_nzd_per_kwh=0.25,
+                tariff_id="site_tou",
                 fixed_om_nzd_per_year=40,
                 variable_om_nzd_per_kwh_th=0.02,
             ),
@@ -322,6 +343,23 @@ def _scenario_yaml(demand_profile: str) -> str:
     return f"""name: Tiny ETES screen
 demand_profile: {demand_profile}
 
+tariffs:
+  items:
+    - id: site_tou
+      name: Site flat test tariff
+      import_rates:
+        - name: all_day_import
+          months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+          start_time: "00:00"
+          end_time: "00:00"
+          price_nzd_per_kwh: 0.20
+      export_rates:
+        - name: all_day_export
+          months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+          start_time: "00:00"
+          end_time: "00:00"
+          price_nzd_per_kwh: 0.08
+
 analysis:
   period_years: 10
   discount_rate: 0.0
@@ -336,7 +374,7 @@ base_case:
   economics:
     capex_nzd: 100
     asset_life_years: 10
-    electricity_price_nzd_per_kwh: 0.15
+    tariff_id: site_tou
     fixed_om_nzd_per_year: 5
     variable_om_nzd_per_kwh_th: 0.005
 
@@ -357,7 +395,42 @@ project:
   economics:
     capex_nzd: 2000
     asset_life_years: 10
-    electricity_price_nzd_per_kwh: 0.25
+    tariff_id: site_tou
     fixed_om_nzd_per_year: 40
     variable_om_nzd_per_kwh_th: 0.02
 """
+
+
+def _test_tariffs() -> tuple[EnergyTariff, ...]:
+    return (_flat_tariff("site_tou", "Site flat test tariff", 0.20, 0.08),)
+
+
+def _flat_tariff(
+    tariff_id: str,
+    name: str,
+    import_price_nzd_per_kwh: float,
+    export_price_nzd_per_kwh: float,
+) -> EnergyTariff:
+    months = tuple(range(1, 13))
+    return EnergyTariff(
+        tariff_id=tariff_id,
+        name=name,
+        import_rates=(
+            TariffRatePeriod(
+                name="all_day_import",
+                months=months,
+                start_time=time(0, 0),
+                end_time=time(0, 0),
+                price_nzd_per_kwh=import_price_nzd_per_kwh,
+            ),
+        ),
+        export_rates=(
+            TariffRatePeriod(
+                name="all_day_export",
+                months=months,
+                start_time=time(0, 0),
+                end_time=time(0, 0),
+                price_nzd_per_kwh=export_price_nzd_per_kwh,
+            ),
+        ),
+    )

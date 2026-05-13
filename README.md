@@ -147,7 +147,7 @@ The first economics API applies simple annual cost assumptions to deterministic
 simulation outputs:
 
 - annualised capex using a capital recovery factor;
-- electricity energy cost from `electricity_input_kwh`;
+- electricity energy cost calculated externally from a tariff and passed in;
 - fixed annual O&M;
 - variable O&M per supplied thermal kWh;
 - levelised cost per supplied thermal kWh or MWh.
@@ -163,20 +163,21 @@ economics = calculate_annual_economics(
     AnnualCostAssumptions(
         capex_nzd=20_000_000,
         asset_life_years=20,
-        electricity_price_nzd_per_kwh=0.12,
+        tariff_id="site_tou",
         fixed_om_nzd_per_year=250_000,
         variable_om_nzd_per_kwh_th=0.002,
     ),
     discount_rate=0.07,
+    electricity_cost_nzd=5_000_000,
 )
 
 print(economics.costs.total_nzd)
 print(economics.levelised_cost_nzd_per_mwh_th)
 ```
 
-This is not yet a tariff model. Time-of-use prices, demand charges, network
-upgrade costs, and dispatch optimisation should be added after this flat annual
-cost baseline.
+The scenario runner calculates `electricity_cost_nzd` from the declared tariff.
+Demand charges, network upgrade costs, and dispatch optimisation are still out
+of scope for this baseline.
 
 ## Scenario Runner
 
@@ -209,6 +210,9 @@ and is shaped like this:
 name: Generic dairy ETES screen
 demand_profile: generic_dairy_heat_demand_profile.csv
 
+tariffs:
+  file: generic_dairy_site_tariffs.yaml
+
 analysis:
   period_years: 20
   discount_rate: 0.07
@@ -224,7 +228,7 @@ base_case:
   economics:
     capex_nzd: 0
     asset_life_years: 20
-    electricity_price_nzd_per_kwh: 0.12
+    tariff_id: site_tou
     fixed_om_nzd_per_year: 0
     variable_om_nzd_per_kwh_th: 0
 
@@ -246,14 +250,48 @@ project:
   economics:
     capex_nzd: 20000000
     asset_life_years: 20
-    electricity_price_nzd_per_kwh: 0.12
+    tariff_id: site_tou
     fixed_om_nzd_per_year: 250000
     variable_om_nzd_per_kwh_th: 0.002
 ```
 
+Tariffs can be embedded under `tariffs.items` or loaded from a separate YAML
+file using `tariffs.file`. A tariff file is shaped like this; the snippet is
+abbreviated, and every timestamp modelled must match exactly one import and one
+export rate:
+
+```yaml
+tariffs:
+  - id: site_tou
+    name: Site electricity time-of-use tariff
+    import_rates:
+      - name: summer_day
+        months: [1, 2, 3, 10, 11, 12]
+        start_time: "07:00"
+        end_time: "23:00"
+        price_nzd_per_kwh: 0.18
+      - name: summer_night
+        months: [1, 2, 3, 10, 11, 12]
+        start_time: "23:00"
+        end_time: "07:00"
+        price_nzd_per_kwh: 0.10
+    export_rates:
+      - name: summer_export
+        months: [1, 2, 3, 10, 11, 12]
+        start_time: "00:00"
+        end_time: "00:00"
+        price_nzd_per_kwh: 0.07
+```
+
+Rate periods match on the local timestamp month and time of day. `start_time` is
+inclusive and `end_time` is exclusive; if both are equal, the period applies all
+day. Import rates are used by the current direct-electric and ETES calculations.
+Export rates are parsed and validated now so a battery storage comparison can
+model exported electricity later.
+
 The YAML contract is intentionally strict: unknown fields are rejected, and all
-current analysis, project, base-case, store, dispatch, and economic inputs must
-be named explicitly. The only dispatch strategy currently supported is
+current analysis, tariff, project, base-case, store, dispatch, and economic
+inputs must be named explicitly. The only dispatch strategy currently supported is
 `greedy_charge_then_discharge`: each timestep applies standing losses, charges
 the store as much as the charge power and remaining capacity allow, then
 discharges as much as needed and possible to meet the selected heat demand.
