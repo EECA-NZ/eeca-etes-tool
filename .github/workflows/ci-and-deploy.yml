@@ -36,11 +36,6 @@ jobs:
             requirements-dev.txt
             pyproject.toml
 
-      - name: Set up Quarto and TinyTeX
-        uses: quarto-dev/quarto-actions/setup@v2
-        with:
-          tinytex: true
-
       - name: Install dependencies in virtualenv
         run: |
           python -m venv .venv
