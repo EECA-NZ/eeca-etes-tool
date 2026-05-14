@@ -11,6 +11,8 @@ import yaml
 
 from eeca_etes_calculator.economics import AnnualCostAssumptions
 from eeca_etes_calculator.scenario import (
+    DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
+    ETES_TECHNOLOGY,
     DirectElectricFailover,
     DirectElectricHeatBaseCase,
     EtesDispatchStrategy,
@@ -171,9 +173,14 @@ def _parse_base_case(data: Mapping[str, Any]) -> DirectElectricHeatBaseCase:
             "economics",
         },
     )
+    _require_technology(
+        data,
+        "technology",
+        "scenario.base_case",
+        DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
+    )
     return DirectElectricHeatBaseCase(
         name=_require_text(data, "name", "scenario.base_case"),
-        technology=_require_text(data, "technology", "scenario.base_case"),
         heat_stream_ids=_require_heat_stream_ids(data, "scenario.base_case"),
         thermal_efficiency=_require_float(
             data, "thermal_efficiency", "scenario.base_case"
@@ -199,9 +206,9 @@ def _parse_project(data: Mapping[str, Any]) -> EtesProjectScenario:
             "failover",
         },
     )
+    _require_technology(data, "technology", "scenario.project", ETES_TECHNOLOGY)
     return EtesProjectScenario(
         name=_require_text(data, "name", "scenario.project"),
-        technology=_require_text(data, "technology", "scenario.project"),
         heat_stream_ids=_require_heat_stream_ids(data, "scenario.project"),
         dispatch_strategy=_parse_dispatch_strategy(
             _require_child_mapping(data, "dispatch_strategy", "scenario.project")
@@ -225,8 +232,13 @@ def _parse_failover(data: Mapping[str, Any]) -> DirectElectricFailover:
         "scenario.project.failover",
         {"technology", "thermal_efficiency", "economics"},
     )
+    _require_technology(
+        data,
+        "technology",
+        "scenario.project.failover",
+        DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
+    )
     return DirectElectricFailover(
-        technology=_require_text(data, "technology", "scenario.project.failover"),
         thermal_efficiency=_require_float(
             data, "thermal_efficiency", "scenario.project.failover"
         ),
@@ -363,6 +375,14 @@ def _require_text(data: Mapping[str, Any], key: str, section_name: str) -> str:
     if not isinstance(value, str) or not value:
         raise ScenarioError(f"{section_name}.{key} must be a non-empty string.")
     return value
+
+
+def _require_technology(
+    data: Mapping[str, Any], key: str, section_name: str, expected_value: str
+) -> None:
+    value = _require_text(data, key, section_name)
+    if value != expected_value:
+        raise ScenarioError(f"{section_name}.{key} must be '{expected_value}'.")
 
 
 def _require_heat_stream_ids(

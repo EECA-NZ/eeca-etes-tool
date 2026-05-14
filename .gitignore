@@ -207,3 +207,6 @@ dist/
 # Local research inputs and source material. Curated public samples should live
 # outside this ignored directory when they are ready to commit.
 resources/
+
+# Local agent handoff notes
+AGENT_HANDOFF.md

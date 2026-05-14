@@ -58,7 +58,6 @@ class DirectElectricHeatBaseCase:
     """Explicit direct-electric heat base case."""
 
     name: str
-    technology: str
     heat_stream_ids: tuple[str, ...] | None
     thermal_efficiency: float
     economics: AnnualCostAssumptions
@@ -76,7 +75,6 @@ class EtesDispatchStrategy:
 class DirectElectricFailover:
     """Explicit direct-electric heat failover for unmet ETES heat."""
 
-    technology: str
     thermal_efficiency: float
     economics: AnnualCostAssumptions
 
@@ -86,7 +84,6 @@ class EtesProjectScenario:
     """Explicit ETES project scenario."""
 
     name: str
-    technology: str
     heat_stream_ids: tuple[str, ...] | None
     dispatch_strategy: EtesDispatchStrategy
     store: EtesStoreConfig
@@ -125,7 +122,6 @@ class ProjectCaseEconomics:
     costs: AnnualCostBreakdown
     heat_supplied_kwh: float
     electricity_input_kwh: float
-    unserved_heat_kwh: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +146,6 @@ class IncrementalScenarioResult:
     costs: AnnualCostBreakdown
     electricity_input_kwh: float
     heat_supplied_kwh: float
-    project_unmet_heat_kwh: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +307,6 @@ def _evaluate_project(
                 etes_economics.electricity_input_kwh
                 + failover_economics.electricity_input_kwh
             ),
-            unserved_heat_kwh=0.0,
         ),
     )
 
@@ -340,7 +334,6 @@ def _calculate_incremental_result(
         heat_supplied_kwh=(
             project.economics.heat_supplied_kwh - base_case.economics.heat_supplied_kwh
         ),
-        project_unmet_heat_kwh=project.economics.unserved_heat_kwh,
     )
 
 
@@ -451,14 +444,6 @@ def _validate_analysis(config: ScenarioAnalysis) -> None:
 
 def _validate_scenario_cases(config: ProjectScenarioConfig) -> None:
     tariffs_by_id = _tariffs_by_id(config.tariffs)
-    _validate_technology(
-        config.base_case.technology,
-        DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
-        "base_case.technology",
-    )
-    _validate_technology(
-        config.project.technology, ETES_TECHNOLOGY, "project.technology"
-    )
     _validate_dispatch_strategy(config.project.dispatch_strategy)
     _validate_asset_life_for_analysis(
         config.base_case.economics.asset_life_years,
@@ -469,10 +454,6 @@ def _validate_scenario_cases(config: ProjectScenarioConfig) -> None:
         config.project.economics.asset_life_years,
         config.analysis.period_years,
         "project.economics.asset_life_years",
-    )
-    _validate_direct_electric_heat(
-        config.project.failover.technology,
-        "project.failover.technology",
     )
     _validate_positive_efficiency(
         config.project.failover.thermal_efficiency,
@@ -525,15 +506,6 @@ def _validate_tariff_reference(
 ) -> None:
     if tariff_id not in tariffs_by_id:
         raise ScenarioError(f"{field_name} references unknown tariff: {tariff_id}.")
-
-
-def _validate_technology(value: str, expected_value: str, field_name: str) -> None:
-    if value != expected_value:
-        raise ScenarioError(f"{field_name} must be '{expected_value}'.")
-
-
-def _validate_direct_electric_heat(technology: str, field_name: str) -> None:
-    _validate_technology(technology, DIRECT_ELECTRIC_HEAT_TECHNOLOGY, field_name)
 
 
 def _validate_dispatch_strategy(config: EtesDispatchStrategy) -> None:

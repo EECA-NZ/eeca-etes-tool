@@ -10,6 +10,13 @@ import tempfile
 from pathlib import Path
 from typing import Sequence
 
+from eeca_etes_calculator.economics import AnnualCostBreakdown
+from eeca_etes_calculator.presentation import (
+    COST_ITEMS,
+    format_mwh_value,
+    format_nzd_value,
+    format_percent,
+)
 from eeca_etes_calculator.report import render_markdown_report
 from eeca_etes_calculator.scenario import (
     ProjectScenarioResult,
@@ -80,10 +87,7 @@ def _run_command(scenario_path: Path) -> int:
     return 0
 
 
-def _report_command(scenario_path: Path, output_path: Path | None) -> int:
-    if output_path is None:
-        print("etes-calc: report output path is required.", file=sys.stderr)
-        return 1
+def _report_command(scenario_path: Path, output_path: Path) -> int:
     if output_path.suffix.lower() != ".pdf":
         print("etes-calc: report output path must end with .pdf.", file=sys.stderr)
         return 1
@@ -158,12 +162,12 @@ def _format_result(result: ProjectScenarioResult) -> str:
     base = result.base_case.economics
     project = result.project.economics
     incremental = result.incremental
-    total_project_heat_kwh = project.heat_supplied_kwh + project.unserved_heat_kwh
-    etes_heat_share = _format_percent(
+    total_project_heat_kwh = project.heat_supplied_kwh
+    etes_heat_share = format_percent(
         project.etes.heat_supplied_kwh,
         total_project_heat_kwh,
     )
-    failover_heat_share = _format_percent(
+    failover_heat_share = format_percent(
         project.failover.heat_supplied_kwh,
         total_project_heat_kwh,
     )
@@ -177,100 +181,66 @@ def _format_result(result: ProjectScenarioResult) -> str:
         _format_row("Metric", "Base case", "Project", "Incremental"),
         _format_row(
             "Heat supplied (MWh_th)",
-            _format_mwh(base.heat_supplied_kwh),
-            _format_mwh(project.heat_supplied_kwh),
-            _format_mwh(incremental.heat_supplied_kwh),
+            format_mwh_value(base.heat_supplied_kwh),
+            format_mwh_value(project.heat_supplied_kwh),
+            format_mwh_value(incremental.heat_supplied_kwh),
         ),
         _format_row(
             "Electricity input (MWh)",
-            _format_mwh(base.electricity_input_kwh),
-            _format_mwh(project.electricity_input_kwh),
-            _format_mwh(incremental.electricity_input_kwh),
+            format_mwh_value(base.electricity_input_kwh),
+            format_mwh_value(project.electricity_input_kwh),
+            format_mwh_value(incremental.electricity_input_kwh),
         ),
         _format_row(
             "Electricity cost (NZD/y)",
-            _format_nzd(base.costs.electricity_nzd),
-            _format_nzd(project.costs.electricity_nzd),
-            _format_nzd(incremental.costs.electricity_nzd),
+            format_nzd_value(base.costs.electricity_nzd),
+            format_nzd_value(project.costs.electricity_nzd),
+            format_nzd_value(incremental.costs.electricity_nzd),
         ),
         _format_row(
             "Total cost (NZD/y)",
-            _format_nzd(base.costs.total_nzd),
-            _format_nzd(project.costs.total_nzd),
-            _format_nzd(incremental.costs.total_nzd),
+            format_nzd_value(base.costs.total_nzd),
+            format_nzd_value(project.costs.total_nzd),
+            format_nzd_value(incremental.costs.total_nzd),
         ),
         "",
         "Annual cost breakdown (NZD/y)",
         _format_row("Cost item", "Base case", "Project", "Incremental"),
-        _format_row(
-            "Electricity",
-            _format_nzd(base.costs.electricity_nzd),
-            _format_nzd(project.costs.electricity_nzd),
-            _format_nzd(incremental.costs.electricity_nzd),
-        ),
-        _format_row(
-            "Annualised CAPEX",
-            _format_nzd(base.costs.annualised_capex_nzd),
-            _format_nzd(project.costs.annualised_capex_nzd),
-            _format_nzd(incremental.costs.annualised_capex_nzd),
-        ),
-        _format_row(
-            "Fixed O&M",
-            _format_nzd(base.costs.fixed_om_nzd),
-            _format_nzd(project.costs.fixed_om_nzd),
-            _format_nzd(incremental.costs.fixed_om_nzd),
-        ),
-        _format_row(
-            "Variable O&M",
-            _format_nzd(base.costs.variable_om_nzd),
-            _format_nzd(project.costs.variable_om_nzd),
-            _format_nzd(incremental.costs.variable_om_nzd),
-        ),
-        _format_row(
-            "Total",
-            _format_nzd(base.costs.total_nzd),
-            _format_nzd(project.costs.total_nzd),
-            _format_nzd(incremental.costs.total_nzd),
-        ),
+        *_format_cost_rows(base.costs, project.costs, incremental.costs),
         "",
         "Project heat supply",
-        f"ETES: {_format_mwh(project.etes.heat_supplied_kwh)} MWh_th "
+        f"ETES: {format_mwh_value(project.etes.heat_supplied_kwh)} MWh_th "
         f"({etes_heat_share})",
         f"Direct electric failover: "
-        f"{_format_mwh(project.failover.heat_supplied_kwh)} MWh_th "
+        f"{format_mwh_value(project.failover.heat_supplied_kwh)} MWh_th "
         f"({failover_heat_share})",
-        f"Unserved after failover: "
-        f"{_format_mwh(incremental.project_unmet_heat_kwh)} MWh_th",
         "",
         "Project electricity input",
-        f"ETES charging: {_format_mwh(project.etes.electricity_input_kwh)} MWh",
+        f"ETES charging: {format_mwh_value(project.etes.electricity_input_kwh)} MWh",
         f"Direct electric failover: "
-        f"{_format_mwh(project.failover.electricity_input_kwh)} MWh",
-        f"Total project electricity: {_format_mwh(project.electricity_input_kwh)} MWh",
+        f"{format_mwh_value(project.failover.electricity_input_kwh)} MWh",
+        f"Total project electricity: "
+        f"{format_mwh_value(project.electricity_input_kwh)} MWh",
         "",
         "ETES store",
         f"Final state of charge: "
-        f"{_format_mwh(result.project.simulation.summary.final_soc_kwh)} MWh_th",
+        f"{format_mwh_value(result.project.simulation.summary.final_soc_kwh)} MWh_th",
     ]
     return "\n".join(lines)
 
 
-def _format_row(metric: str, base: str, project: str, incremental: str) -> str:
-    return f"{metric:<28} {base:>16} {project:>16} {incremental:>16}"
+def _format_cost_rows(*costs: AnnualCostBreakdown) -> tuple[str, ...]:
+    return tuple(
+        _format_row(
+            cost_item.label,
+            *(format_nzd_value(cost_item.value(cost)) for cost in costs),
+        )
+        for cost_item in COST_ITEMS
+    )
 
 
-def _format_mwh(value_kwh: float) -> str:
-    return f"{value_kwh / 1000:,.1f}"
-
-
-def _format_nzd(value: float) -> str:
-    return f"{value:,.0f}"
-
-
-def _format_percent(value: float, total: float) -> str:
-    if total <= 0:
-        return "0.0%"
-    return f"{value / total:.1%}"
+def _format_row(metric: str, *values: str) -> str:
+    return f"{metric:<28}" + "".join(f" {value:>16}" for value in values)
 
 
 if __name__ == "__main__":

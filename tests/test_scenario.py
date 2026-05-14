@@ -9,8 +9,6 @@ import pytest
 from eeca_etes_calculator.economics import AnnualCostAssumptions
 from eeca_etes_calculator.scenario import (
     ANNUAL_PROFILE_BASIS,
-    DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
-    ETES_TECHNOLOGY,
     GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY,
     TOU_CHARGE_THEN_DISCHARGE_STRATEGY,
     DirectElectricFailover,
@@ -60,7 +58,6 @@ def test_run_project_scenario_returns_incremental_annual_costs(tmp_path):
     assert result.incremental.costs.electricity_nzd == pytest.approx(2.533333)
     assert result.incremental.electricity_input_kwh == pytest.approx(12.666667)
     assert result.incremental.heat_supplied_kwh == 0
-    assert result.incremental.project_unmet_heat_kwh == 0
 
 
 def test_run_project_scenario_runs_against_committed_sample():
@@ -76,7 +73,6 @@ def test_run_project_scenario_runs_against_committed_sample():
         ),
         base_case=DirectElectricHeatBaseCase(
             name="Direct electric heat",
-            technology=DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
             heat_stream_ids=("steam", "hot_water"),
             thermal_efficiency=1,
             economics=AnnualCostAssumptions(
@@ -87,7 +83,6 @@ def test_run_project_scenario_runs_against_committed_sample():
         ),
         project=EtesProjectScenario(
             name="ETES",
-            technology=ETES_TECHNOLOGY,
             heat_stream_ids=("steam", "hot_water"),
             dispatch_strategy=EtesDispatchStrategy(
                 name=GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY
@@ -116,8 +111,6 @@ def test_run_project_scenario_runs_against_committed_sample():
         result.base_case.heat_demand_kwh
     )
     assert result.project.economics.failover.heat_supplied_kwh > 0
-    assert result.incremental.project_unmet_heat_kwh >= 0
-    assert result.incremental.project_unmet_heat_kwh < result.base_case.heat_demand_kwh
 
 
 def test_load_project_scenario_config_runs_committed_sample():
@@ -144,7 +137,6 @@ def test_load_project_scenario_config_runs_committed_sample():
         result.base_case.heat_demand_kwh
     )
     assert result.project.economics.costs.electricity_nzd > 0
-    assert result.incremental.project_unmet_heat_kwh == 0
 
 
 def test_load_project_scenario_config_resolves_profile_relative_to_yaml(tmp_path):
@@ -177,6 +169,38 @@ def test_load_project_scenario_config_rejects_unknown_fields(tmp_path):
     )
 
     with pytest.raises(ScenarioError, match="unknown field"):
+        load_project_scenario_config(scenario_path)
+
+
+@pytest.mark.parametrize(
+    ("old_text", "new_text", "match"),
+    (
+        (
+            "technology: direct_electric_heat",
+            "technology: gas_boiler",
+            "scenario.base_case.technology",
+        ),
+        (
+            "technology: etes",
+            "technology: battery",
+            "scenario.project.technology",
+        ),
+        (
+            "    technology: direct_electric_heat",
+            "    technology: gas_boiler",
+            "scenario.project.failover.technology",
+        ),
+    ),
+)
+def test_load_project_scenario_config_rejects_unexpected_technology(
+    tmp_path, old_text, new_text, match
+):
+    """Scenario YAML technology fields should identify the supported case shape."""
+    scenario_path = tmp_path / "scenario.yaml"
+    scenario_text = _scenario_yaml("profile.csv").replace(old_text, new_text, 1)
+    scenario_path.write_text(scenario_text, encoding="utf-8")
+
+    with pytest.raises(ScenarioError, match=match):
         load_project_scenario_config(scenario_path)
 
 
@@ -259,7 +283,6 @@ def test_run_project_scenario_tou_strategy_only_charges_in_named_rates(tmp_path)
     assert result.project.economics.heat_supplied_kwh == 20
     assert result.project.economics.costs.electricity_nzd == pytest.approx(4.8)
     assert result.incremental.costs.electricity_nzd == pytest.approx(-1.2)
-    assert result.incremental.project_unmet_heat_kwh == 0
 
 
 def test_load_project_scenario_config_rejects_unknown_tariff_reference(tmp_path):
@@ -361,7 +384,6 @@ def _scenario_config(
         ),
         base_case=DirectElectricHeatBaseCase(
             name="Direct electric heat",
-            technology=DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
             heat_stream_ids=base_heat_stream_ids,
             thermal_efficiency=1,
             economics=AnnualCostAssumptions(
@@ -374,7 +396,6 @@ def _scenario_config(
         ),
         project=EtesProjectScenario(
             name="ETES",
-            technology=ETES_TECHNOLOGY,
             heat_stream_ids=project_heat_stream_ids,
             dispatch_strategy=dispatch_strategy
             or EtesDispatchStrategy(name=GREEDY_CHARGE_THEN_DISCHARGE_STRATEGY),
@@ -482,7 +503,6 @@ def _test_tariffs() -> tuple[EnergyTariff, ...]:
 
 def _direct_electric_failover(asset_life_years: int = 10) -> DirectElectricFailover:
     return DirectElectricFailover(
-        technology=DIRECT_ELECTRIC_HEAT_TECHNOLOGY,
         thermal_efficiency=1,
         economics=AnnualCostAssumptions(
             capex_nzd=0,
