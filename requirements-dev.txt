@@ -8,5 +8,5 @@ pre-commit==4.*
 setuptools==80.*
 pip-audit==2.*
 yamllint==1.*
-commitizen==3.*
+commitizen==4.*
 filelock>=3.20.1
