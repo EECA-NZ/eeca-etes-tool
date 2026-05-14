@@ -367,3 +367,8 @@ Before finalizing a code change, the check-only formatters must also pass:
 isort --check-only .
 black --check .
 ```
+
+The GitHub Actions CI workflow runs the same check-only formatting, linting,
+YAML linting, and unit-test gate in a Python 3.12 virtual environment. It also
+sets up Quarto and TinyTeX so the PDF report smoke test exercises real report
+rendering.
