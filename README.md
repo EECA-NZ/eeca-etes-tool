@@ -369,6 +369,6 @@ black --check .
 ```
 
 The GitHub Actions CI workflow runs the same check-only formatting, linting,
-YAML linting, and unit-test gate in a Python 3.12 virtual environment. It also
-sets up Quarto and TinyTeX so the PDF report smoke test exercises real report
-rendering.
+YAML linting, and unit-test gate in a Python 3.12 virtual environment. Report
+rendering is covered with a mocked Quarto subprocess in CI; the real PDF smoke
+test runs automatically in local environments where `quarto` is installed.
