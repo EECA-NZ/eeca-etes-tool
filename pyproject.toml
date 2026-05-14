@@ -7,6 +7,8 @@ name = "eeca-etes-calculator"
 version = "0.1.0"
 description = "Screening model for electro-thermal energy storage opportunities in New Zealand process heat applications."
 authors = [{ name = "EECA", email = "DataAndAnalytics@eeca.govt.nz" }]
+license = { file = "LICENSE" }
+classifiers = ["License :: OSI Approved :: MIT License"]
 requires-python = ">=3.12,<3.13"
 dependencies = ["PyYAML>=6.0,<7.0"]
 
